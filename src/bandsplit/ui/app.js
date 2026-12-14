@@ -21,6 +21,10 @@ const MODELS = {
   htdemucs_ft: { title: N_("Вокал, бас, ударні — максимальна якість"), desc: N_("Ця модель знає лише 4 доріжки: все інше (гітари, клавішні, духові…) — разом в «Інше». Зате вокал, бас і ударні найчистіші, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
   htdemucs: { title: N_("Вокал, бас, ударні — швидко"), desc: N_("Ця модель знає лише 4 доріжки: все інше (гітари, клавішні, духові…) — разом в «Інше». Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
 };
+/** Що поки працює як чернетка: автоматичні ноти й таби часто неточні. */
+const BETA_FEATURES = ["drums_midi", "melody_midi", "tabs"];
+const betaBadge = () => `<span class="badge beta" title="${esc(t("Бета: розпізнається автоматично й поки часто неточно — звіряйтеся зі слухом."))}">${esc(t("бета"))}</span>`;
+
 const FEATURES = [
   ["analysis", N_("Темп, тональність і метроном"), N_("BPM, тональність, клік точно в такт пісні")],
   ["drums_midi", N_("Ноти ударних (MIDI)"), N_("Бочка, малий, хет — для DAW, MuseScore, Guitar Pro")],
@@ -390,7 +394,7 @@ function viewHome() {
         <h2>${icon("notes")} ${esc(t("Що ще зробити"))}</h2>
         <div class="toggles">${FEATURES.map(([key, title, desc]) => `
           <label class="toggle"><input type="checkbox" data-feature="${key}" ${f[key] ? "checked" : ""} ${key === "tabs" && !f.melody_midi ? "disabled" : ""}>
-            <span class="sw"></span><span><b>${esc(t(title))}</b><small>${esc(t(desc))}</small></span></label>`).join("")}
+            <span class="sw"></span><span><b>${esc(t(title))}${BETA_FEATURES.includes(key) ? betaBadge() : ""}</b><small>${esc(t(desc))}</small></span></label>`).join("")}
         </div>
       </div>
     </div>
@@ -660,17 +664,18 @@ function filesSection(data) {
   return `<div class="files">
     <div class="card"><h2>${icon("music")} ${esc(t("Доріжки (WAV)"))}</h2>${stemRows}
       <p class="note">${esc(t("Перетягуйте файли прямо з Провідника у свою DAW."))}</p></div>
-    <div class="card"><h2>${icon("notes")} ${esc(t("Ноти (MIDI)"))}</h2>
+    <div class="card"><h2>${icon("notes")} ${esc(t("Ноти (MIDI)"))}${betaBadge()}</h2>
       ${midi.length ? midi.map((m) => `<div class="file-row"><i style="background:${STEMS[m.stem]?.color}"></i>
         <div class="fn">${esc(stemTitle(m.stem))}<small>${esc(t("{n} нот", { n: m.notes }))} · ${esc(m.file)}</small></div>
         <button class="btn sm" data-open="${esc(m.file)}" title="${esc(t("Відкрити в програмі за замовчуванням (MuseScore, Guitar Pro…)"))}">${icon("external")}</button>
         <button class="btn sm ghost" data-reveal="${esc(m.file)}" title="${reveal}">${icon("folder")}</button></div>`).join("")
         : `<p class="note">${esc(t("Ноти не створювались (увімкніть «Ноти» перед обробкою)."))}</p>`}
       ${midi.length ? `<p class="note">${esc(t("Автоматична чернетка. Ноти відкриваються в MuseScore (безкоштовно) як партитура."))}</p>` : ""}</div>
-    <div class="card"><h2>${icon("tab")} ${esc(t("Таби"))}</h2>
+    <div class="card"><h2>${icon("tab")} ${esc(t("Таби"))}${betaBadge()}</h2>
       ${tabs.length ? tabs.map((tb) => `<div class="file-row"><i style="background:${STEMS[tb.stem]?.color}"></i>
         <div class="fn">${esc(stemTitle(tb.stem))}<small>${esc(tb.file)}</small></div>
         <button class="btn sm" data-tab="${esc(tb.file)}" data-title="${esc(stemTitle(tb.stem))}">${esc(t("Переглянути"))}</button></div>`).join("")
+        + `<p class="note">${esc(t("Бета: таби пишуться автоматично з нот і поки часто виходять дивними. Беріть їх як підказку й перевіряйте на слух."))}</p>`
         : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «Усі інструменти»."))}</p>`}
       ${tabs.length && midi.length && (p.tabs_version || 1) < 2 ? `<div class="file-row"><div class="fn">${esc(t("Є новий, зручніший варіант табів"))}<small>${esc(t("акорди для початківців + ноти без стрибків по грифу"))}</small></div>
         <button class="btn sm primary" id="a-tabs-upd">${icon("refresh")}${esc(t("Оновити таби"))}</button></div>` : ""}</div>
@@ -1314,11 +1319,14 @@ function closeMenu() { S.menu?.remove(); S.menu = null; }
 async function showTab(data, rel, title) {
   try {
     const text = await api("read_text", data.id, rel);
+    const body = document.createElement("div");
+    body.innerHTML = `<p class="beta-note">${betaBadge()} ${esc(t("Таби створено автоматично — це чернетка, вона може бути неточною або незручною для гри."))}</p>`;
     const pre = document.createElement("pre");
     pre.className = "tabtext";
     pre.textContent = text;
+    body.appendChild(pre);
     modal({
-      title: t("Таби — {name}", { name: title }), body: pre, wide: true,
+      title: t("Таби — {name}", { name: title }), body, wide: true,
       buttons: [
         { label: t("Копіювати"), fn: async () => { await navigator.clipboard.writeText(text); toast(t("Скопійовано"), "", "ok", null, 2000); return false; } },
         { label: t("Відкрити файл"), fn: () => api("open_file", data.id, rel) },

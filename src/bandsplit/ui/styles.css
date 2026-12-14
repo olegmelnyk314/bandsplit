@@ -477,3 +477,9 @@ details.advanced[open] > summary { margin-bottom: 12px; }
 
 .tracks-wrap.hand .wave, .tracks-wrap.hand .ruler canvas, .tracks-wrap.hand #chord-lane { cursor: grab; }
 .tracks-wrap.grabbing, .tracks-wrap.grabbing * { cursor: grabbing !important; }
+
+/* позначка «бета» для автоматичних нот і табів */
+.badge.beta { background: rgba(255, 184, 77, .15); color: #ffb84d; cursor: help; }
+h2 .badge.beta { font-size: 10px; }
+.beta-note { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
+.beta-note .badge { margin: 0 6px 0 0; }
