@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from bandsplit import bugreport, i18n, selfinstall, updater  # noqa: E402
+from bandsplit import bugreport, i18n, library, lyrics, selfinstall, settings, updater  # noqa: E402
 
 import i18n_keys  # noqa: E402
 
@@ -191,6 +191,54 @@ class HardeningTests(unittest.TestCase):
         self.assertIn("сертифіката", jobs._explain(["SSL: CERTIFICATE_VERIFY_FAILED"]))
         self.assertIn("інтернет", jobs._explain(["<urlopen error [Errno 11001] getaddrinfo failed>"]))
         self.assertEqual(jobs._explain(["щось своє"]), "щось своє")
+
+
+class SongDataTests(unittest.TestCase):
+    def test_prefs_clamped(self):
+        p = library.clean_prefs({"pitch": 40, "meter": 3, "downbeat": "x", "nudge": -999, "mode": "evil", "bpm": 1e9})
+        self.assertEqual(p["pitch"], 0)  # поза межами → типове
+        self.assertEqual(p["meter"], 3)
+        self.assertEqual(p["downbeat"], 0)
+        self.assertEqual(p["mode"], "song")
+        self.assertEqual(library.clean_prefs({"pitch": -12})["pitch"], -12)
+
+    def test_chords_validated(self):
+        c = library.clean_chords([[0, 1, "Am"], [1, 2, "<script>"], [2, 1, "C"], [3, 4, "F#m"], "x"])
+        self.assertEqual(c, [[0, 1, "Am"], [3, 4, "F#m"]])
+
+    def test_update_project_roundtrip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp) / "Song"
+            d.mkdir()
+            (d / "project.json").write_text(json.dumps({"app": "bandsplit", "title": "Song", "stems": []}), encoding="utf-8")
+            out = library.update_project(Path(tmp), "Song", {"prefs": library.clean_prefs({"pitch": 3})})
+            self.assertEqual(out["prefs"]["pitch"], 3)
+            self.assertEqual(library.load_song(Path(tmp), "Song")["project"]["prefs"]["pitch"], 3)
+
+    def test_metronome_settings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = settings.Settings(Path(tmp) / "settings.json")
+            s.update({"metronome": {"on": True, "sound": "wood", "subdiv": 3, "countIn": 9, "vol": 99}})
+            m = s.data["metronome"]
+            self.assertEqual((m["on"], m["sound"], m["subdiv"], m["countIn"], m["vol"]), (True, "wood", 3, 0, 0.8))
+
+
+class LyricsTests(unittest.TestCase):
+    def test_guess_query(self):
+        self.assertEqual(lyrics.guess_query("Artist - Song (Official Video) [HD]"), "Artist Song")
+        self.assertEqual(lyrics.guess_query("x", "Band", "Track"), "Band Track")
+
+    def test_search_ranking(self):
+        items = [
+            {"id": 1, "trackName": "A", "artistName": "X", "duration": 300, "syncedLyrics": "[00:01.00] a"},
+            {"id": 2, "trackName": "A", "artistName": "Y", "duration": 200, "plainLyrics": "a"},
+            {"id": 3, "trackName": "A", "artistName": "Z", "duration": 202, "syncedLyrics": "[00:01.00] a"},
+            {"id": 4, "trackName": "A", "artistName": "W", "duration": 201, "instrumental": True},
+        ]
+        with mock.patch.object(lyrics, "_get", return_value=items) as get:
+            res = lyrics.search("a song", 200)
+        self.assertEqual([r["id"] for r in res], [3, 1, 2])  # з часом рядків і схожої тривалості — першим
+        self.assertIn("q=a+song", get.call_args[0][0])
 
 
 if __name__ == "__main__":

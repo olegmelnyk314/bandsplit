@@ -111,5 +111,69 @@ class NotesTests(unittest.TestCase):
         self.assertEqual(len(out), 1)
 
 
+class ChordsAndSheetTests(unittest.TestCase):
+    def test_synthetic_progression(self):
+        import numpy as np
+
+        from bandsplit_engine import chords
+
+        sr = 22050
+
+        def tone(midi, dur, amp=0.2):
+            t = np.arange(int(sr * dur)) / sr
+            f = 440 * 2 ** ((midi - 69) / 12)
+            return amp * sum(np.sin(2 * np.pi * f * h * t) / h for h in (1, 2, 3)) * np.exp(-t * 1.5)
+
+        prog = [("Am", [57, 60, 64], 45), ("F", [53, 57, 60], 41), ("C", [48, 52, 55], 36), ("G", [55, 59, 62], 43)]
+        harm, bass = [], []
+        for _, notes, root in prog:
+            for _ in range(4):
+                harm.append(sum(tone(n, 0.5) for n in notes))
+                bass.append(tone(root - 12, 0.5, 0.4))
+        h, b = np.concatenate(harm), np.concatenate(bass)
+        beats = list(np.arange(0, len(h) / sr, 0.5))
+        res = chords.detect(h + b, b, sr, beats, len(h) / sr, {"tonic": 9, "mode": "minor"})
+        self.assertEqual([c[2] for c in res], ["Am", "F", "C", "G"])
+        self.assertAlmostEqual(res[1][0], 2.0, delta=0.01)
+
+    def test_spelling(self):
+        from bandsplit_engine import chords
+
+        self.assertEqual(chords.spell("A#", True), "Bb")
+        self.assertEqual(chords.spell("C#m", True), "Dbm")
+        self.assertEqual(chords.spell("A#", False), "A#")
+        self.assertTrue(chords.uses_flats({"tonic": 2, "mode": "minor"}))  # ре мінор — з бемолями
+        self.assertFalse(chords.uses_flats({"tonic": 4, "mode": "minor"}))  # мі мінор — з дієзами
+
+    def test_parse_lrc(self):
+        from bandsplit_engine import sheet
+
+        lines = sheet.parse_lrc("[00:12.50] перший\n[01:02.00][01:30.25] приспів\nбез мітки\n[00:05.00]")
+        self.assertEqual(lines, [(5.0, ""), (12.5, "перший"), (62.0, "приспів"), (90.25, "приспів")])
+
+    def test_offset_found(self):
+        import numpy as np
+
+        from bandsplit_engine import sheet
+
+        act = np.zeros(int(120 / sheet.FRAME), dtype=np.float32)
+        phrases = [10, 18, 27, 33, 45, 52, 61, 70, 78, 90]
+        for p in phrases:
+            act[int(p / sheet.FRAME):int((p + 3) / sheet.FRAME)] = 1
+        off, _ = sheet.best_offset([p - 4.3 for p in phrases], act)
+        self.assertAlmostEqual(off, 4.3, delta=0.06)
+
+    def test_chords_above_words(self):
+        from bandsplit_engine import sheet
+
+        marks = sheet._place("раз два три чотири", 10.0, 14.0, [[9.0, 12.0, "Am"], [12.0, 16.0, "F"]], "Am")
+        self.assertEqual(marks[0]["c"], "Am")
+        self.assertEqual(marks[0]["pos"], 0)
+        f = next(m for m in marks if m["c"] == "F")
+        self.assertIn(f["pos"], (8, 12))  # на початку слова «три» чи «чотири», не посеред слова
+        text = sheet.to_text("T", [{"t": 10, "e": 14, "text": "раз два три чотири", "chords": marks}])
+        self.assertIn("Am", text.splitlines()[2])
+
+
 if __name__ == "__main__":
     unittest.main()

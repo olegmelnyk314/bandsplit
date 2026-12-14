@@ -14,6 +14,36 @@ log = logging.getLogger(__name__)
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _ID = re.compile(r"^[a-z_]{1,24}$")
 _REL = re.compile(r"^[^<>:\"|?*\x00-\x1f]{1,200}$")
+_CHORD = re.compile(r"^(N|[A-G][#b]?(m|7|m7|maj7|sus2|sus4|dim|aug)?)$")
+
+
+def _int(v, lo: int, hi: int, default: int) -> int:
+    n = _num(v, lo, hi)
+    return int(round(n)) if n is not None else default
+
+
+def clean_prefs(raw) -> dict:
+    """Налаштування пісні: тон, розмір і перша доля для метронома, підстроювання."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {
+        "pitch": _int(raw.get("pitch"), -12, 12, 0),
+        "meter": _int(raw.get("meter"), 2, 12, 4),
+        "downbeat": _int(raw.get("downbeat"), 0, 11, 0),
+        "nudge": _int(raw.get("nudge"), -300, 300, 0),
+        "mode": "steady" if raw.get("mode") == "steady" else "song",
+        "bpm": round(_num(raw.get("bpm"), 20, 300) or 0, 1),
+        "lyrics_offset": round(_num(raw.get("lyrics_offset"), -60, 60) or 0, 2),
+    }
+
+
+def clean_chords(raw) -> list[list]:
+    out = []
+    for c in raw[:3000] if isinstance(raw, list) else []:
+        if isinstance(c, list) and len(c) == 3 and isinstance(c[2], str) and _CHORD.match(c[2]):
+            a, b = _num(c[0]), _num(c[1])
+            if a is not None and b is not None and b > a:
+                out.append([round(a, 3), round(b, 3), c[2]])
+    return out
 
 
 def _num(v, lo: float = 0.0, hi: float = 1e7) -> float | None:
@@ -91,6 +121,12 @@ def _clean(raw: dict, fallback_title: str) -> dict:
                  for m in items("midi") if (r := _rel(m.get("file")))],
         "tabs": [{"stem": _text(tb.get("stem"), 24), "file": r} for tb in items("tabs") if (r := _rel(tb.get("file")))],
         "reaper": _rel(raw.get("reaper")),
+        "artist": _text(raw.get("artist")),
+        "track": _text(raw.get("track")),
+        "chords": clean_chords(raw.get("chords")),
+        "lyrics": _rel(raw.get("lyrics")),
+        "sheet": _rel(raw.get("sheet")),
+        "prefs": clean_prefs(raw.get("prefs")),
         "timings": {_text(k, 24): v for k, v in ((k, _num(v)) for k, v in list(timings.items())[:32]) if v is not None},
     }
 
@@ -149,6 +185,17 @@ def load_song(library: Path, song_id: str) -> dict:
     except (OSError, ValueError):
         peaks = {}
     return {"id": song_id, "project": project, "peaks": peaks}
+
+
+def update_project(library: Path, song_id: str, patch: dict) -> dict:
+    """Дописує поля в project.json (атомарно: через тимчасовий файл)."""
+    d = song_dir(library, song_id)
+    raw = json.loads((d / "project.json").read_text(encoding="utf-8"))
+    raw.update(patch)
+    tmp = d / "project.json.tmp"
+    tmp.write_text(json.dumps(raw, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(d / "project.json")
+    return _clean(raw, d.name)
 
 
 def safe_title(name: str) -> str:

@@ -27,11 +27,11 @@ MELODIC = ("bass", "guitar", "piano", "vocals")
 # Вага кожного етапу в загальному прогресі (приблизно пропорційно часу на GPU)
 WEIGHTS = {
     "decode": 3, "separate": 55, "save": 6, "analysis": 8,
-    "drums_midi": 4, "melody_midi": 18, "tabs": 1, "reaper": 1, "finish": 1,
+    "chords": 3, "drums_midi": 4, "melody_midi": 18, "tabs": 1, "reaper": 1, "finish": 1,
 }
 TITLES = {
     "decode": N_("Читання файлу"), "separate": N_("Поділ на інструменти"), "save": N_("Збереження доріжок"),
-    "analysis": N_("Темп і тональність"), "drums_midi": N_("Ноти ударних"), "melody_midi": N_("Ноти мелодій"),
+    "analysis": N_("Темп і тональність"), "chords": N_("Акорди"), "drums_midi": N_("Ноти ударних"), "melody_midi": N_("Ноти мелодій"),
     "tabs": N_("Таби"), "reaper": N_("Проєкт REAPER"), "finish": N_("Завершення"),
 }
 
@@ -88,6 +88,8 @@ def run_job(job: dict) -> None:
     stages = ["decode", "separate", "save"]
     if feats.get("analysis", True):
         stages.append("analysis")
+        if feats.get("chords", True):
+            stages.append("chords")
     if feats.get("drums_midi", True):
         stages.append("drums_midi")
     if feats.get("melody_midi", True):
@@ -145,7 +147,8 @@ def run_job(job: dict) -> None:
         "source_name": src.name, "created": time.strftime("%Y-%m-%d %H:%M"),
         "model": model_name, "device": device, "duration": round(duration, 3), "sample_rate": sr,
         "original": "original.flac", "stems": stem_entries, "click": None,
-        "bpm": None, "beats": [], "key": None, "midi": [], "tabs": [], "reaper": None,
+        "bpm": None, "beats": [], "key": None, "midi": [], "tabs": [], "reaper": None, "chords": [],
+        "artist": job.get("artist") or "", "track": job.get("track") or "",
     }
 
     # 4. Аналіз
@@ -166,6 +169,18 @@ def run_job(job: dict) -> None:
             peaks["click"] = audio.peaks(click)
             project["click"] = "click.flac"
         log(f"Темп ≈ {bpm} BPM, тональність: {(project['key'] or {}).get('key_name')}")
+
+    # 4б. Акорди (з гармонічних доріжок, що звучать)
+    if "chords" in stages:
+        prog.start("chords")
+        from . import chords
+
+        harm = [analysis.to_mono(v, sr, sr) for k, v in stems.items() if k not in ("vocals", "drums") and present[k]["present"]]
+        if harm:
+            n = min(len(h) for h in harm)
+            bass_mono = analysis.to_mono(stems["bass"], sr, sr) if "bass" in stems and present["bass"]["present"] else None
+            project["chords"] = chords.detect(sum(h[:n] for h in harm), bass_mono, sr, beats, duration, project["key"])
+            log(f"Акордів: {len(project['chords'])}")
 
     midi_notes: dict[str, list[Note]] = {}
 

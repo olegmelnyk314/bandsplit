@@ -21,7 +21,10 @@ DEFAULTS = {
     "language": "auto",  # auto | uk | ru | en
     "check_updates": True,
     "skipped_version": "",
+    # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
+    "metronome": {"on": False, "vol": 0.8, "sound": "click", "accent": True, "subdiv": 1, "countIn": 0},
 }
+METRO_SOUNDS = ("click", "wood", "beep", "cowbell")
 LANGUAGES = ("auto", "uk", "ru", "en")
 
 
@@ -56,6 +59,20 @@ class Settings:
                 self.data[key] = value
             elif key == "language" and value in LANGUAGES:
                 self.data[key] = value
+            elif key == "metronome" and isinstance(value, dict):
+                m = self.data["metronome"]
+                if isinstance(value.get("on"), bool):
+                    m["on"] = value["on"]
+                if isinstance(value.get("accent"), bool):
+                    m["accent"] = value["accent"]
+                if value.get("sound") in METRO_SOUNDS:
+                    m["sound"] = value["sound"]
+                if isinstance(value.get("vol"), (int, float)) and 0 <= value["vol"] <= 1.5:
+                    m["vol"] = round(float(value["vol"]), 3)
+                if value.get("subdiv") in (1, 2, 3, 4):
+                    m["subdiv"] = value["subdiv"]
+                if value.get("countIn") in (0, 1, 2):
+                    m["countIn"] = value["countIn"]
             elif key == "check_updates":
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):

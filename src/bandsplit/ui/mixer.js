@@ -1,19 +1,22 @@
-// Мікшер: синхронне відтворення стемів, solo/mute, темп без зміни тону, цикл A–B, порівняння з оригіналом.
+// Мікшер: синхронне відтворення стемів, solo/mute, темп без зміни тону, зміна тону, цикл A–B, порівняння з оригіналом.
 "use strict";
 
 class StemPlayer {
   /**
-   * lanes: [{id, url, vol, mute, kind}] — kind: "stem" | "click" | "original"
+   * lanes: [{id, url, vol, mute, kind}] — kind: "stem" | "original"
    * Кожна доріжка — окремий <audio>; синхронізуємо їх з «головною» (перша доріжка).
+   * Звук іде через Web Audio: гучність доріжок, зміна тону (AudioWorklet), спільна гучність.
    */
   constructor(lanes, duration) {
     this.duration = duration;
     this.rate = 1;
+    this.semitones = 0;
     this.masterVol = 1;
     this.compare = false; // A/B: чути лише оригінал
     this.loop = { on: false, a: 0, b: 0 };
     this.playing = false;
     this.listeners = new Set();
+    this.beforePlay = null; // async () => {} — відлік метронома перед стартом
     this._raf = 0;
     this._lastSync = 0;
     this.lanes = lanes.map((l) => {
@@ -21,19 +24,49 @@ class StemPlayer {
       el.preload = "auto";
       el.preservesPitch = true;
       el.src = l.url;
-      return { ...l, el, vol: l.vol ?? 1, mute: !!l.mute, solo: false };
+      return { ...l, el, vol: l.vol ?? 1, mute: !!l.mute, solo: false, gain: null };
     });
     this.master = this.lanes[0].el;
     this.master.addEventListener("ended", () => {
       if (!this.loop.on) this.pause(true);
     });
+    this._initAudio();
     this.applyVolumes();
+  }
+
+  _initAudio() {
+    try {
+      const ctx = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
+      this.bus = ctx.createGain();
+      this.out = ctx.createGain();
+      this.out.connect(ctx.destination);
+      this.bus.connect(this.out);
+      for (const l of this.lanes) {
+        l.gain = ctx.createGain();
+        ctx.createMediaElementSource(l.el).connect(l.gain);
+        l.gain.connect(this.bus);
+      }
+      this.shifter = null;
+      this.shiftLatency = 0;
+      this._shifterReady = ctx.audioWorklet.addModule("pitch-worklet.js").then(() => {
+        this.shifter = new AudioWorkletNode(ctx, "pitch-shifter", { outputChannelCount: [2] });
+        this.shifter.port.onmessage = (e) => { if (e.data?.latency) this.shiftLatency = e.data.latency / ctx.sampleRate; };
+        this.shifter.connect(this.out);
+        this.setPitch(this.semitones);
+      }).catch((e) => console.warn("pitch worklet", e));
+    } catch (e) {
+      console.warn("Web Audio недоступний — без зміни тону", e);
+      this.ctx = null;
+    }
   }
 
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   _emit() { const t = this.time(); this.listeners.forEach((fn) => fn(t)); }
 
   time() { return this.master.currentTime || 0; }
+
+  /** Затримка звуку доріжок відносно моменту часу (зсув тону додає один кадр обробки). */
+  latency() { return this.semitones && this.shifter ? this.shiftLatency : 0; }
 
   audible(lane) {
     if (this.compare) return lane.kind === "original";
@@ -43,16 +76,34 @@ class StemPlayer {
 
   applyVolumes() {
     for (const l of this.lanes) {
-      l.el.volume = this.audible(l) ? Math.max(0, Math.min(1, l.vol * this.masterVol)) : 0;
+      const v = this.audible(l) ? Math.max(0, Math.min(1, l.vol)) : 0;
+      if (l.gain) { l.el.volume = 1; l.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01); }
+      else l.el.volume = Math.max(0, Math.min(1, v * this.masterVol));
     }
+    if (this.out) this.out.gain.setTargetAtTime(this.masterVol, this.ctx.currentTime, 0.01);
+  }
+
+  /** Зміна тону в півтонах (−12…+12). 0 — обробку повністю вимикаємо (жодних артефактів і затримки). */
+  setPitch(semi) {
+    this.semitones = Math.max(-12, Math.min(12, Math.round(semi || 0)));
+    if (!this.ctx || !this.shifter) return;
+    this.shifter.parameters.get("semitones").setValueAtTime(this.semitones, this.ctx.currentTime);
+    try { this.bus.disconnect(); } catch (e) { /* ще не під'єднано */ }
+    this.bus.connect(this.semitones ? this.shifter : this.out);
   }
 
   async play() {
+    if (this.ctx?.state === "suspended") await this.ctx.resume().catch(() => {});
     let t = this.time();
     if (this.loop.on && (t < this.loop.a || t >= this.loop.b)) t = this.loop.a;
     if (t >= this.duration - 0.05) t = 0;
     this.lanes.forEach((l) => { l.el.currentTime = t; l.el.playbackRate = this.rate; });
     this.playing = true;
+    if (this.beforePlay) {
+      this._emit();
+      await this.beforePlay(t);
+      if (!this.playing) return; // натиснули стоп під час відліку
+    }
     try {
       await Promise.all(this.lanes.map((l) => l.el.play()));
     } catch (e) {
@@ -112,6 +163,7 @@ class StemPlayer {
     this.pause();
     this.listeners.clear();
     this.lanes.forEach((l) => { l.el.removeAttribute("src"); l.el.load(); });
+    this.ctx?.close().catch(() => {});
   }
 }
 
@@ -150,7 +202,7 @@ function drawWave(canvas, peaks, color, alpha = 1, widthPx = null) {
   ctx.globalAlpha = 1;
 }
 
-function drawRuler(canvas, duration, beats) {
+function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0) {
   const { w, h, dpr, ctx } = fitCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
   const x = (t) => (t / duration) * w;
@@ -158,19 +210,20 @@ function drawRuler(canvas, duration, beats) {
   ctx.textBaseline = "middle";
   if (beats && beats.length > 8) {
     // Такти: кожні 4 долі, підпис — номер такту (з проріджуванням, щоб не злипалось)
-    const barPx = x(beats[Math.min(4, beats.length - 1)]) - x(beats[0]);
+    const barPx = x(beats[Math.min(meter, beats.length - 1)]) - x(beats[0]);
     const every = Math.max(1, Math.ceil((34 * dpr) / Math.max(1, barPx)));
     for (let i = 0; i < beats.length; i++) {
       const bx = Math.round(x(beats[i])) + 0.5;
-      const isBar = i % 4 === 0;
-      const barNo = i / 4 + 1;
+      const pos = i - downbeat;
+      const isBar = ((pos % meter) + meter) % meter === 0;
+      const barNo = Math.floor(pos / meter) + 1;
       ctx.strokeStyle = isBar ? "rgba(255,255,255,.28)" : "rgba(255,255,255,.08)";
       if (!isBar && barPx < 26 * dpr) continue;
       ctx.beginPath();
       ctx.moveTo(bx, isBar ? h * 0.45 : h * 0.72);
       ctx.lineTo(bx, h);
       ctx.stroke();
-      if (isBar && (barNo - 1) % every === 0) {
+      if (isBar && barNo >= 1 && (barNo - 1) % every === 0) {
         ctx.fillStyle = "rgba(200,206,220,.75)";
         ctx.fillText(String(barNo), bx + 4 * dpr, h * 0.38);
       }
@@ -195,9 +248,9 @@ function fmtTime(t, tenths = true) {
 }
 
 /** Номер такту для моменту t (за сіткою долей), для підписів циклу. */
-function barAt(t, beats) {
+function barAt(t, beats, meter = 4, downbeat = 0) {
   if (!beats || beats.length < 8) return null;
   let i = 0;
   while (i < beats.length - 1 && beats[i + 1] <= t) i++;
-  return Math.floor(i / 4) + 1;
+  return Math.max(1, Math.floor((i - downbeat) / meter) + 1);
 }

@@ -1,0 +1,234 @@
+// Акорди й «текст + акорди»: доріжка акордів над хвилями, лист пісні, пошук тексту в LRCLIB.
+"use strict";
+
+const ROOT_HUES = [0, 30, 55, 85, 120, 160, 185, 205, 230, 260, 290, 325];
+
+/** Індекс акорду, що звучить у момент t (бінарний пошук). */
+function chordIndexAt(list, t) {
+  let lo = 0, hi = list.length - 1, ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid][0] <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return ans >= 0 && t < list[ans][1] + 0.05 ? ans : -1;
+}
+
+function chordColor(label, alpha = 1) {
+  const c = parseChord(label);
+  if (!c) return `rgba(150,150,160,${alpha})`;
+  const minor = c.suffix.startsWith("m");
+  return `hsla(${ROOT_HUES[c.root]}, ${minor ? 45 : 70}%, ${minor ? 52 : 60}%, ${alpha})`;
+}
+
+function drawChordLane(canvas, list, duration, semi, flats, current = -1) {
+  const { w, h, dpr, ctx } = fitCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  ctx.font = `600 ${12 * dpr}px "Segoe UI", sans-serif`;
+  ctx.textBaseline = "middle";
+  list.forEach(([a, b, label], i) => {
+    const x0 = (a / duration) * w, x1 = (b / duration) * w;
+    ctx.fillStyle = chordColor(label, i === current ? 0.55 : 0.22);
+    ctx.fillRect(x0 + dpr, 5 * dpr, Math.max(1, x1 - x0 - 2 * dpr), h - 10 * dpr);
+    const name = chordName(label, semi, flats);
+    const tw = ctx.measureText(name).width;
+    if (x1 - x0 > tw + 8 * dpr) {
+      ctx.fillStyle = i === current ? "#fff" : "rgba(230,232,240,.85)";
+      ctx.fillText(name, x0 + 5 * dpr, h / 2);
+    }
+  });
+}
+
+function chordRowHtml(p) {
+  return `<div class="chord-row" id="chord-row">
+    <div class="ctl"><div class="name">${esc(t("Акорди"))}</div>
+      ${p.chords?.length ? `<div class="chord-now"><b id="chord-cur">–</b><span id="chord-next"></span></div>`
+        : `<button class="btn sm" id="a-chords">${icon("sparkle")}${esc(t("Розпізнати"))}</button>`}</div>
+    <div class="chord-lane" id="chord-lane"><canvas></canvas></div>
+  </div>`;
+}
+
+/** Картка «Текст і акорди» (вміст підвантажується окремо). */
+function sheetCardHtml(p) {
+  return `<div class="card sheet-card" id="sheet-card">
+    <div class="sheet-head">
+      <h2>${icon("notes")} ${esc(t("Текст і акорди"))}</h2>
+      <span class="sheet-src" id="sheet-src"></span>
+      <div class="sheet-actions">
+        <button class="btn sm" id="sh-find">${icon("search")}${esc(t("Знайти текст"))}</button>
+        <span class="sheet-offset" id="sh-offset-box" hidden>
+          <button class="btn sm ghost" id="sh-earlier" title="${esc(t("Текст раніше на 0.5 с"))}">−0.5 ${esc(t("с"))}</button>
+          <span class="mono" id="sh-offset"></span>
+          <button class="btn sm ghost" id="sh-later" title="${esc(t("Текст пізніше на 0.5 с"))}">+0.5 ${esc(t("с"))}</button>
+        </span>
+        <button class="btn sm ghost" id="sh-links" title="${esc(t("Точні таби й акорди від людей — на сайтах"))}">${icon("external")}${esc(t("Таби на сайтах"))}</button>
+      </div>
+    </div>
+    <div class="sheet-body" id="sheet-body"><p class="note">${esc(t("Завантаження…"))}</p></div>
+  </div>`;
+}
+
+/** Акорди по тактах, коли тексту ще немає: | Am | F | C G | … */
+function barsSheet(p, semi, flats, meter, downbeat) {
+  const beats = p.beats || [];
+  const list = p.chords || [];
+  if (!list.length) return `<p class="note">${esc(t("Акорди ще не розпізнані."))}</p>`;
+  const bars = [];
+  if (beats.length > 8) {
+    const starts = beats.filter((_, i) => ((((i - downbeat) % meter) + meter) % meter) === 0);
+    starts.forEach((a, k) => {
+      const b = starts[k + 1] ?? p.duration;
+      const names = [];
+      for (const c of list) if (c[1] > a + 0.05 && c[0] < b - 0.05 && names[names.length - 1] !== c[2]) names.push(c[2]);
+      bars.push({ t: a, e: b, names });
+    });
+  } else {
+    for (const c of list) bars.push({ t: c[0], e: c[1], names: [c[2]] });
+  }
+  // підряд однакові такти без змін — зливаємо в «%» (повтор такту)
+  const rows = [];
+  for (let i = 0; i < bars.length; i += 4) rows.push(bars.slice(i, i + 4));
+  return `<div class="bars">${rows.map((row) => `<div class="bar-row">${row.map((b, j) => {
+    const prev = j ? row[j - 1] : null;
+    const same = prev && prev.names.join() === b.names.join() && b.names.length === 1;
+    return `<div class="bar" data-t="${b.t}" data-e="${b.e}">${same ? `<i>%</i>` : b.names.map((n) => `<b style="color:${chordColor(n)}">${esc(chordName(n, semi, flats))}</b>`).join(" ") || "·"}</div>`;
+  }).join("")}</div>`).join("")}</div>`;
+}
+
+function sheetLinesHtml(sheet, semi, flats) {
+  if (!sheet.lines?.length) return `<p class="note">${esc(t("У тексті немає рядків."))}</p>`;
+  return `<div class="lines">${sheet.lines.map((ln, i) => {
+    const chords = (ln.chords || []).map((m) => `<b style="left:${m.pos}ch;color:${chordColor(m.c)}">${esc(chordName(m.c, semi, flats))}</b>`).join("");
+    return `<div class="sl ${ln.inst ? "inst" : ""}" data-i="${i}" ${ln.t != null ? `data-t="${ln.t}" data-e="${ln.e}"` : ""}>
+      ${chords ? `<div class="ch">${chords}</div>` : ""}${ln.text ? `<div class="tx">${esc(ln.text)}</div>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+
+/** Підключає доріжку акордів і лист до плеєра. Повертає update(t) для щокадрового оновлення. */
+function bindSheet(player, data, metro) {
+  const p = data.project;
+  const list = p.chords || [];
+  const lane = $("#chord-lane canvas");
+  let semi = player.semitones, flats = songFlats(p.key, semi), cur = -2, sheet = null, activeEl = null;
+
+  const drawLane = () => lane && drawChordLane(lane, list, p.duration, semi, flats, cur);
+  const renderBody = () => {
+    const body = $("#sheet-body");
+    if (!body) return;
+    activeEl = null;
+    if (sheet && sheet.lines) {
+      body.innerHTML = sheetLinesHtml(sheet, semi, flats) +
+        (sheet.synced ? "" : `<p class="note">${esc(t("Цей текст без часу рядків — акорди над словами не розставлено."))}</p>`);
+    } else {
+      body.innerHTML = barsSheet(p, semi, flats, metro.o.meter, metro.o.downbeat) +
+        `<p class="note">${esc(list.length ? t("Знайдіть текст пісні — акорди стануть над словами.") : "")}</p>`;
+    }
+    $$("[data-t]", body).forEach((el) => (el.onclick = () => player.seek(+el.dataset.t)));
+  };
+  const showSource = () => {
+    const src = sheet?.source;
+    $("#sheet-src").textContent = src?.track ? `${src.artist} — ${src.track} · LRCLIB` : "";
+    const box = $("#sh-offset-box");
+    box.hidden = !sheet?.synced;
+    if (sheet?.synced) $("#sh-offset").textContent = `${sheet.offset > 0 ? "+" : ""}${(+sheet.offset).toFixed(1)} ${t("с")}`;
+  };
+
+  if (p.sheet) {
+    fetch(data.media + p.sheet).then((r) => r.json()).then((s) => { sheet = s; renderBody(); showSource(); }).catch(() => renderBody());
+  } else renderBody();
+
+  S.onPitch = (v) => { semi = v; flats = songFlats(p.key, v); drawLane(); renderBody(); update(player.time(), true); };
+  S.onMeter = () => { if (!sheet) renderBody(); };
+
+  const run = async (args, msg) => {
+    const r = await api("sheet_make", data.id, ...args).catch((e) => ({ error: e.message }));
+    if (r.error) toast(t("Не вдалося"), r.error, "err");
+    else if (r.started) toast(msg, t("Це займе до хвилини."), "", null, 4000);
+  };
+  $("#a-chords")?.addEventListener("click", () => run([null, null, true], t("Розпізнаю акорди…")));
+  $("#sh-find").onclick = () => lyricsSearch(data, (id) => run([id, null, false], t("Розставляю акорди над текстом…")));
+  $("#sh-earlier").onclick = () => run([null, (sheet?.offset || 0) - 0.5, false], t("Зсуваю текст…"));
+  $("#sh-later").onclick = () => run([null, (sheet?.offset || 0) + 0.5, false], t("Зсуваю текст…"));
+  $("#sh-links").onclick = (e) => {
+    e.stopPropagation();
+    const q = encodeURIComponent([p.artist, p.track || p.title].filter(Boolean).join(" "));
+    openMenu($("#sh-links"), (menu) => {
+      menu.innerHTML = `<div class="sub">${esc(t("Відкрити пошук у браузері"))}</div>
+        <button class="mi" data-u="https://www.songsterr.com/?pattern=${q}">${icon("tab")}Songsterr<small>${esc(t("таби з програвачем"))}</small></button>
+        <button class="mi" data-u="https://www.ultimate-guitar.com/search.php?search_type=title&value=${q}">${icon("notes")}Ultimate Guitar<small>${esc(t("акорди й таби"))}</small></button>`;
+      $$("[data-u]", menu).forEach((b) => (b.onclick = () => { closeMenu(); api("open_url", b.dataset.u); }));
+    });
+  };
+
+  const update = (tm, force = false) => {
+    const lt = tm - player.latency(); // що зараз реально чути
+    const i = chordIndexAt(list, lt);
+    if (i !== cur || force) {
+      cur = i;
+      drawLane();
+      const nowEl = $("#chord-cur"), nextEl = $("#chord-next");
+      if (nowEl) {
+        nowEl.textContent = i >= 0 ? chordName(list[i][2], semi, flats) : "–";
+        nowEl.style.color = i >= 0 ? chordColor(list[i][2]) : "";
+        const nx = list[i + 1] || (i < 0 ? list.find((c) => c[0] > lt) : null);
+        nextEl.textContent = nx ? `→ ${chordName(nx[2], semi, flats)}` : "";
+      }
+    }
+    // підсвітка рядка / такту і прокрутка листа
+    const body = $("#sheet-body");
+    if (!body) return;
+    let found = null;
+    for (const el of body.querySelectorAll("[data-t]")) {
+      if (+el.dataset.t <= lt + 0.15) found = el; else break;
+    }
+    if (found && lt > +found.dataset.e + 4 && !found.classList.contains("bar")) found = null;
+    if (found !== activeEl) {
+      activeEl?.classList.remove("now");
+      found?.classList.add("now");
+      activeEl = found;
+      if (found && player.playing) {
+        const top = found.offsetTop - body.offsetTop - body.clientHeight * 0.35;
+        body.scrollTo({ top, behavior: "smooth" });
+      }
+    }
+  };
+  requestAnimationFrame(() => drawLane());
+  return { update, drawLane };
+}
+
+/** Вікно пошуку тексту в LRCLIB. onPick(id) — вибрано варіант. */
+async function lyricsSearch(data, onPick) {
+  const p = data.project;
+  const { close } = modal({
+    title: t("Знайти текст пісні"),
+    wide: true,
+    body: `<p class="muted" style="margin:0 0 10px">${esc(t("Пошук у відкритій базі текстів LRCLIB. Відправляється лише рядок пошуку."))}</p>
+      <div class="lyr-search"><input id="lyr-q" spellcheck="false" placeholder="${esc(t("Виконавець і назва пісні"))}">
+      <button class="btn primary" id="lyr-go">${icon("search")}${esc(t("Шукати"))}</button></div>
+      <div id="lyr-res" class="lyr-res"><p class="note">${esc(t("Шукаю…"))}</p></div>`,
+  });
+  const q = $("#lyr-q"), res = $("#lyr-res");
+  const fmt = (s) => (s ? fmtTime(s, false) : "");
+  const go = async (query) => {
+    res.innerHTML = `<p class="note">${esc(t("Шукаю…"))}</p>`;
+    const r = await api("lyrics_search", data.id, query).catch((e) => ({ error: e.message }));
+    if (r.error) { res.innerHTML = `<p class="note err">${esc(r.error)}</p>`; return; }
+    if (!query) q.value = r.query;
+    if (!r.results.length) {
+      res.innerHTML = `<p class="note">${esc(t("Нічого не знайдено. Допишіть виконавця або перевірте назву."))}</p>`;
+      return;
+    }
+    res.innerHTML = r.results.map((x, i) => {
+      const dd = x.duration && p.duration ? Math.abs(x.duration - p.duration) : null;
+      return `<button class="lyr-item" data-i="${i}">
+        <div><b>${esc(x.artist)} — ${esc(x.track)}</b><small>${esc(x.album || "")}</small><em>${esc(x.preview)}</em></div>
+        <div class="lyr-meta">${x.synced ? `<span class="badge ok">${esc(t("з часом рядків"))}</span>` : `<span class="badge">${esc(t("лише текст"))}</span>`}
+          <span class="${dd != null && dd > 10 ? "warn" : ""}" title="${esc(t("Тривалість у базі / у вашому файлі"))}">${fmt(x.duration)} / ${fmt(p.duration)}</span></div>
+      </button>`;
+    }).join("");
+    $$(".lyr-item", res).forEach((b) => (b.onclick = () => { close(); onPick(r.results[+b.dataset.i].id); }));
+  };
+  $("#lyr-go").onclick = () => go(q.value);
+  q.onkeydown = (e) => { if (e.key === "Enter") go(q.value); };
+  go("");
+  setTimeout(() => q.focus(), 50);
+}

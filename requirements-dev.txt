@@ -2,3 +2,4 @@
 # їх програма сама ставить при першому запуску (див. src/bandsplit/runtime_requirements.txt).
 pywebview==6.2.1
 pyinstaller==6.22.3
+tinytag==2.3.3

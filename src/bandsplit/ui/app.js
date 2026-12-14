@@ -499,7 +499,6 @@ function songLanes(data) {
     id: s.id, kind: "stem", title: stemTitle(s.id, s.title), color: STEMS[s.id]?.color || s.color,
     rel: s.file, url: data.media + s.file, quiet: absent.includes(s.id) || (s.level || 0) < maxLevel * 0.15,
   }));
-  if (p.click) lanes.push({ id: "click", kind: "click", title: stemTitle("click"), color: STEMS.click.color, rel: p.click, url: data.media + p.click, mute: true, vol: 0.7 });
   if (p.original) lanes.push({ id: "original", kind: "original", title: stemTitle("original"), color: STEMS.original.color, rel: p.original, url: data.media + p.original, mute: true });
   return lanes;
 }
@@ -508,6 +507,7 @@ function renderSong() {
   const data = S.song;
   const p = data.project;
   const lanes = songLanes(data);
+  S.metro?.destroy();
   if (S.player) S.player.destroy();
   const player = (S.player = new StemPlayer(lanes, p.duration));
   const key = p.key?.key ? `${p.key.key} · ${keyName(p.key)}` : null;
@@ -522,7 +522,7 @@ function renderSong() {
         <div class="meta">
           <span>${icon("clock")}${fmtDur(p.duration)}</span>
           ${p.bpm ? `<span title="${esc(t("Темп (оцінка)"))}">${icon("metronome")}${p.bpm} BPM</span>` : ""}
-          ${key ? `<span title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}${esc(key)}</span>` : ""}
+          ${key ? `<span id="m-key" title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}<b>${esc(key)}</b></span>` : ""}
           <span title="${esc(t("Модель поділу"))}">${icon("sliders")}${esc(modelTitle)}</span>
           <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${t("{n} с", { n: Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0)) })}</span>
         </div>
@@ -540,7 +540,7 @@ function renderSong() {
       <div class="time" id="t-time">0:00.0 <small>/ ${fmtTime(p.duration)}</small></div>
       <div class="tgroup" title="${esc(t("Швидкість без зміни тону"))}">
         <label>${esc(t("Темп"))}</label>
-        <input type="range" id="t-speed" min="0.5" max="1.25" step="0.05" value="1" style="width:96px" title="${esc(t("Подвійний клік — 100%"))}">
+        <input type="range" id="t-speed" min="0.5" max="1.25" step="0.05" value="1" style="width:72px" title="${esc(t("Подвійний клік — 100%"))}">
         <span class="speed-val" id="t-speed-val">100%</span>
         <button class="tbtn" data-speed="0.5">50%</button><button class="tbtn" data-speed="0.75">75%</button>
       </div>
@@ -548,16 +548,26 @@ function renderSong() {
         <button class="tbtn" id="t-loop" title="${esc(t("Цикл (L). Протягніть мишею по хвилі, щоб виділити фрагмент"))}">${icon("loop")}<span id="t-loop-label">${esc(t("Цикл"))}</span></button>
         <button class="tbtn" id="t-loop-clear" title="${esc(t("Прибрати цикл"))}" hidden>${icon("x")}</button>
       </div>
-      ${p.click ? `<button class="tbtn" id="t-click" title="${esc(t("Метроном (K)"))}">${icon("metronome")}${esc(t("Клік"))}</button>` : ""}
-      <button class="tbtn" id="t-compare" title="${esc(t("Порівняти з оригіналом (O)"))}">${icon("compare")}${esc(t("Оригінал"))}</button>
+      <div class="tgroup pitch" title="${esc(t("Зміна тону без зміни темпу, у півтонах ([ і ])"))}">
+        <label>${esc(t("Тон"))}</label>
+        <button class="tbtn sq" id="t-pitch-down" title="${esc(t("На півтону нижче ([)"))}">−</button>
+        <span class="speed-val pitch-val" id="t-pitch-val" title="${esc(t("Клік — повернути оригінальний тон"))}">0</span>
+        <button class="tbtn sq" id="t-pitch-up" title="${esc(t("На півтону вище (])"))}">+</button>
+      </div>
+      <div class="tgroup metro">
+        <button class="tbtn" id="t-click" title="${esc(t("Метроном (K)"))}">${icon("metronome")}<span>${esc(t("Клік"))}</span><i class="beat-led"></i></button>
+        <button class="tbtn sq" id="t-metro-set" title="${esc(t("Налаштування метронома"))}">${icon("settings")}</button>
+      </div>
+      <button class="tbtn sq" id="t-compare" title="${esc(t("Порівняти з оригіналом (O)"))}">${icon("compare")}</button>
       <div class="tgroup" style="margin-left:auto" title="${esc(t("Загальна гучність"))}">
-        ${icon("headphones")}<input type="range" id="t-master" min="0" max="1" step="0.01" value="1" style="width:80px">
+        ${icon("headphones")}<input type="range" id="t-master" min="0" max="1" step="0.01" value="1" style="width:64px">
       </div>
     </div>
 
     <div class="tracks-wrap" id="tracks">
       <div class="ruler-row"><div class="hint">${esc(p.beats?.length ? t("такти") : t("час"))}</div><div class="ruler" id="ruler"><canvas></canvas></div></div>
       <div class="lanes" id="lanes">
+        ${chordRowHtml(p)}
         ${lanes.map((l, i) => `
           <div class="lane ${l.quiet ? "quiet" : ""}" data-i="${i}" style="--c:${l.color}">
             <div class="ctl">
@@ -573,6 +583,7 @@ function renderSong() {
         <div class="overlay-area" id="overlay"><div class="loop-region" id="loop-region" hidden></div><div class="playhead" id="playhead"></div></div>
       </div>
       ${absentNote(data)}
+      ${sheetCardHtml(p)}
       ${filesSection(data)}
       <div class="shortcuts">
         <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
@@ -627,6 +638,14 @@ function filesSection(data) {
 
 function bindSong(player, data, lanes) {
   const p = data.project;
+  const prefs = { ...(p.prefs || {}) };
+  let prefsTimer = 0;
+  const savePrefs = () => { clearTimeout(prefsTimer); prefsTimer = setTimeout(() => api("save_song_prefs", data.id, prefs).then((r) => { p.prefs = r; }).catch(() => {}), 700); };
+  let sheetUi = null;
+  const metro = (S.metro = new Metronome(player, p.beats, {
+    ...(S.settings.metronome || {}), meter: prefs.meter || 4, downbeat: prefs.downbeat || 0, nudge: prefs.nudge || 0,
+    mode: prefs.mode === "steady" || (p.beats || []).length < 8 ? "steady" : "song", bpm: prefs.bpm || p.bpm || 120,
+  }));
   $("#a-absent")?.addEventListener("click", () => {
     S.showAbsent = S.showAbsent === data.id ? null : data.id;
     renderSong();
@@ -650,7 +669,8 @@ function bindSong(player, data, lanes) {
       el.querySelector(".played").style.setProperty("--full-w", waveW + "px");
       drawWave(el.querySelector("canvas.full"), peaks, l.color, 1, waveW);
     });
-    drawRuler($("#ruler canvas"), p.duration, p.beats);
+    drawRuler($("#ruler canvas"), p.duration, p.beats, metro.o.meter, metro.o.downbeat);
+    sheetUi?.drawLane();
     update(player.time());
   };
   const ro = new ResizeObserver(() => requestAnimationFrame(draw));
@@ -665,7 +685,7 @@ function bindSong(player, data, lanes) {
       el.querySelector(".ms.s").classList.toggle("on", l.solo);
     });
     $("#t-compare").classList.toggle("on", player.compare);
-    $("#t-click")?.classList.toggle("on", !!player.lanes.find((l) => l.kind === "click" && !l.mute));
+    $("#t-click").classList.toggle("on", metro.o.on);
     player.applyVolumes();
   };
   laneEls.forEach((el, i) => {
@@ -686,6 +706,7 @@ function bindSong(player, data, lanes) {
   // --- відтворення й час ---
   const x2t = (clientX, rect) => Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * p.duration;
   const update = (tm) => {
+    sheetUi?.update(tm);
     const w = overlay.clientWidth;
     playhead.style.left = (tm / p.duration) * w + "px";
     timeEl.innerHTML = `${fmtTime(tm)} <small>/ ${fmtTime(p.duration)}</small>`;
@@ -702,6 +723,8 @@ function bindSong(player, data, lanes) {
   };
   player.on(update);
   playBtn.onclick = () => player.toggle();
+  // клік по доріжці акордів — перемотати
+  $("#chord-lane").onmousedown = (e) => { e.preventDefault(); startDrag(e, $("#chord-lane").getBoundingClientRect()); };
 
   // клік — перемотати, протягування — виділити цикл
   const startDrag = (e, rect) => {
@@ -742,7 +765,7 @@ function bindSong(player, data, lanes) {
     $("#t-loop").classList.toggle("on", L.on);
     $("#t-loop-clear").hidden = !has;
     if (has) {
-      const ba = barAt(L.a, p.beats), bb = barAt(L.b, p.beats);
+      const ba = barAt(L.a, p.beats, metro.o.meter, metro.o.downbeat), bb = barAt(L.b, p.beats, metro.o.meter, metro.o.downbeat);
       $("#t-loop-label").textContent = ba ? t("Такти {a}–{b}", { a: ba, b: bb }) : `${fmtTime(L.a, false)}–${fmtTime(L.b, false)}`;
     } else {
       $("#t-loop-label").textContent = t("Цикл");
@@ -755,9 +778,10 @@ function bindSong(player, data, lanes) {
     else if (p.beats?.length > 8) {
       // без виділення — цикл на 4 такти від поточного місця
       const tm = player.time();
+      const m = metro.o.meter, db = metro.o.downbeat;
       let i = p.beats.findIndex((b) => b > tm) - 1;
-      i = Math.max(0, i - (i % 4));
-      const a = p.beats[i], b = p.beats[Math.min(p.beats.length - 1, i + 16)] ?? p.duration;
+      i = Math.max(0, i - ((((i - db) % m) + m) % m));
+      const a = p.beats[i], b = p.beats[Math.min(p.beats.length - 1, i + 4 * m)] ?? p.duration;
       player.setLoop(a, b);
     } else {
       const tm = player.time();
@@ -786,9 +810,43 @@ function bindSong(player, data, lanes) {
   setRangeFill(master);
   master.oninput = () => { player.masterVol = +master.value; setRangeFill(master); player.applyVolumes(); };
 
-  const toggleClick = () => { const c = player.lanes.find((l) => l.kind === "click"); if (c) { c.mute = !c.mute; syncLanes(); } };
+  // --- акорди й текст ---
+  sheetUi = bindSheet(player, data, metro);
+
+  // --- тон ---
+  const setPitch = (v) => {
+    v = Math.max(-12, Math.min(12, Math.round(v)));
+    player.setPitch(v);
+    prefs.pitch = v;
+    $("#t-pitch-val").textContent = v > 0 ? `+${v}` : String(v);
+    $("#t-pitch-val").classList.toggle("muted", v === 0);
+    $(".tgroup.pitch").classList.toggle("on", v !== 0);
+    const nk = transposeKey(p.key, v);
+    $("#t-pitch-val").title = v && nk?.key ? `${t("Зараз")}: ${nk.key} · ${t("клік — повернути оригінальний тон")}` : t("Клік — повернути оригінальний тон");
+    const mk = $("#m-key b");
+    if (mk && p.key?.key) mk.textContent = v ? `${nk.key} · ${keyName(nk)} (${t("оригінал")}: ${p.key.key})` : `${p.key.key} · ${keyName(p.key)}`;
+    S.onPitch?.(v);
+  };
+  $("#t-pitch-down").onclick = () => { setPitch(player.semitones - 1); savePrefs(); };
+  $("#t-pitch-up").onclick = () => { setPitch(player.semitones + 1); savePrefs(); };
+  $("#t-pitch-val").onclick = () => { setPitch(0); savePrefs(); };
+  setPitch(prefs.pitch || 0);
+
+  // --- метроном ---
+  const led = $("#t-click .beat-led");
+  metro.onBeat = (level, delay) => setTimeout(() => {
+    led.className = `beat-led l${level}`;
+    setTimeout(() => (led.className = "beat-led"), 110);
+  }, delay * 1000);
+  const saveMetro = () => {
+    const { on, vol, sound, accent, subdiv, countIn } = metro.o;
+    S.settings.metronome = { on, vol, sound, accent, subdiv, countIn };
+    api("save_metronome", S.settings.metronome).catch(() => {});
+  };
+  const toggleClick = () => { metro.set({ on: !metro.o.on }); saveMetro(); syncLanes(); };
+  $("#t-metro-set").onclick = (e) => { e.stopPropagation(); metroMenu(metro, p, prefs, () => { savePrefs(); saveMetro(); syncLanes(); draw(); updateLoopUi(); S.onMeter?.(); }); };
   const toggleCompare = () => { player.compare = !player.compare; syncLanes(); };
-  $("#t-click") && ($("#t-click").onclick = toggleClick);
+  $("#t-click").onclick = toggleClick;
   $("#t-compare").onclick = toggleCompare;
 
   // дії
@@ -811,9 +869,91 @@ function bindSong(player, data, lanes) {
     else if (e.code === "KeyL" || k === "l") $("#t-loop").click();
     else if (e.code === "KeyK" || k === "k") toggleClick();
     else if (e.code === "KeyO" || k === "o") toggleCompare();
+    else if (e.code === "BracketLeft") $("#t-pitch-down").click();
+    else if (e.code === "BracketRight") $("#t-pitch-up").click();
     else if (/^[1-9]$/.test(e.key)) { const el = laneEls[+e.key - 1]; el?.querySelector(".ms.s").click(); }
   };
   update(0);
+}
+
+/** Панель налаштувань метронома. apply() — зберегти й перемалювати. */
+function metroMenu(metro, p, prefs, apply) {
+  const hasBeats = (p.beats || []).length > 8;
+  const seg = (name, opts, cur) => `<div class="seg" data-k="${name}">${opts.map(([v, l]) =>
+    `<button data-v="${v}" class="${String(v) === String(cur) ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`;
+  openMenu($("#t-metro-set"), (menu) => {
+    menu.classList.add("metro-menu");
+    const o = metro.o;
+    const bpmShown = o.mode === "steady" ? o.bpm : Math.round(60 / metro.period(S.player?.time() || 0) * 10) / 10;
+    menu.innerHTML = `
+      <div class="sub">${esc(t("Звук"))}</div>
+      <div class="row">${seg("sound", Object.entries(METRO_SOUNDS).map(([k, v]) => [k, t(v)]), o.sound)}</div>
+      <div class="row"><label>${esc(t("Гучність"))}</label><input type="range" id="mm-vol" min="0" max="1.5" step="0.05" value="${o.vol}"></div>
+      <div class="sub">${esc(t("Ритм"))}</div>
+      <div class="row"><label>${esc(t("Долей у такті"))}</label>${seg("meter", [2, 3, 4, 5, 6, 7].map((n) => [n, String(n)]), o.meter)}</div>
+      <div class="row"><label>${esc(t("Дроблення"))}</label>${seg("subdiv", [[1, "♩"], [2, "♪♪"], [3, "3"], [4, "♬♬"]], o.subdiv)}</div>
+      <div class="row"><label class="chk"><input type="checkbox" id="mm-accent" ${o.accent ? "checked" : ""}> ${esc(t("Акцент на першу долю такту"))}</label></div>
+      <div class="row"><label>${esc(t("Відлік перед стартом"))}</label>${seg("countIn", [[0, t("немає")], [1, t("1 такт")], [2, t("2 такти")]], o.countIn)}</div>
+      <div class="sub">${esc(t("Темп"))}</div>
+      <div class="row">${seg("mode", [["song", t("За піснею")], ["steady", t("Рівний")]], o.mode)}</div>
+      <div class="row" id="mm-steady" ${o.mode === "steady" ? "" : "hidden"}>
+        <label>BPM</label><input type="number" id="mm-bpm" min="20" max="300" step="0.5" value="${o.bpm}">
+        <button class="btn sm" id="mm-tap" title="${esc(t("Натискайте в такт музиці"))}">${esc(t("Тап"))}</button>
+      </div>
+      <p class="hint" id="mm-mode-hint">${esc(o.mode === "song"
+        ? (hasBeats ? t("Клік іде за долями, знайденими в пісні: якщо музиканти прискорюються, метроном теж (≈ {bpm} BPM тут).", { bpm: bpmShown }) : t("У цій пісні долі не визначено — лише рівний темп."))
+        : t("Рівний темп від першої долі пісні — зручно перевірити, чи «пливе» гурт."))}</p>
+      ${hasBeats ? `<div class="sub">${esc(t("Підгонка"))}</div>
+      <div class="row"><label>${esc(t("Перша доля такту"))}</label>
+        <button class="btn sm" id="mm-db-prev">‹</button><span class="mono" id="mm-db">${o.downbeat + 1}</span><button class="btn sm" id="mm-db-next">›</button>
+        <span class="hint-inline">${esc(t("зсуває такти на лінійці"))}</span></div>` : ""}
+      <div class="row"><label>${esc(t("Раніше / пізніше"))}</label><input type="range" id="mm-nudge" min="-150" max="150" step="5" value="${o.nudge}"><span class="mono" id="mm-nudge-v">${o.nudge > 0 ? "+" : ""}${o.nudge} ${esc(t("мс"))}</span></div>`;
+    $$(".seg[data-k] button", menu).forEach((b) => (b.onclick = (e) => {
+      e.stopPropagation();
+      const k = b.parentElement.dataset.k;
+      const v = ["sound", "mode"].includes(k) ? b.dataset.v : +b.dataset.v;
+      $$("button", b.parentElement).forEach((x) => x.classList.toggle("on", x === b));
+      metro.set({ [k]: v });
+      if (k === "meter") { prefs.meter = v; if (metro.o.downbeat >= v) { metro.set({ downbeat: 0 }); prefs.downbeat = 0; $("#mm-db") && ($("#mm-db").textContent = "1"); } }
+      if (k === "mode") {
+        prefs.mode = v;
+        $("#mm-steady", menu).hidden = v !== "steady";
+        if (v === "song" && !hasBeats) { metro.set({ mode: "steady" }); prefs.mode = "steady"; }
+      }
+      if (k === "sound") metro.play(metro.ctx.currentTime + 0.02, 0);
+      apply();
+    }));
+    const vol = $("#mm-vol", menu);
+    setRangeFill(vol);
+    vol.oninput = () => { metro.set({ vol: +vol.value }); setRangeFill(vol); };
+    vol.onchange = apply;
+    $("#mm-accent", menu).onchange = (e) => { metro.set({ accent: e.target.checked }); apply(); };
+    const bpm = $("#mm-bpm", menu);
+    bpm.onchange = () => { const v = Math.max(20, Math.min(300, +bpm.value || 120)); bpm.value = v; metro.set({ bpm: v }); prefs.bpm = v; apply(); };
+    const taps = [];
+    $("#mm-tap", menu).onclick = (e) => {
+      e.stopPropagation();
+      const now = performance.now();
+      if (taps.length && now - taps[taps.length - 1] > 2000) taps.length = 0;
+      taps.push(now);
+      if (taps.length >= 3) {
+        const iv = (taps[taps.length - 1] - taps[Math.max(0, taps.length - 8)]) / (Math.min(taps.length, 8) - 1);
+        bpm.value = Math.round(60000 / iv * 2) / 2;
+        bpm.onchange();
+      }
+    };
+    const db = (d) => {
+      const v = (((metro.o.downbeat + d) % metro.o.meter) + metro.o.meter) % metro.o.meter;
+      metro.set({ downbeat: v }); prefs.downbeat = v; $("#mm-db", menu).textContent = v + 1; apply();
+    };
+    $("#mm-db-prev", menu) && ($("#mm-db-prev", menu).onclick = (e) => { e.stopPropagation(); db(-1); });
+    $("#mm-db-next", menu) && ($("#mm-db-next", menu).onclick = (e) => { e.stopPropagation(); db(1); });
+    const nudge = $("#mm-nudge", menu);
+    setRangeFill(nudge);
+    nudge.oninput = () => { metro.set({ nudge: +nudge.value }); prefs.nudge = +nudge.value; setRangeFill(nudge); $("#mm-nudge-v", menu).textContent = `${nudge.value > 0 ? "+" : ""}${nudge.value} ${t("мс")}`; };
+    nudge.onchange = apply;
+    nudge.ondblclick = () => { nudge.value = 0; nudge.oninput(); apply(); };
+  });
 }
 
 function exportMenu(player, data, lanes) {
@@ -1058,6 +1198,15 @@ async function poll() {
       else toast(t("Готово: {title}", { title: ev.title }), t("Пісня з'явилась у бібліотеці"), "ok", { label: t("Відкрити"), fn: () => openSong(ev.song_id) });
     } else if (ev.type === "mix_done") {
       toast(t("Мікс збережено"), ev.name, "ok", { label: t("Показати"), fn: () => api("reveal_path", ev.path) }, 9000);
+    } else if (ev.type === "sheet_done") {
+      if (S.view === "song" && S.song?.id === ev.song_id) {
+        const tm = S.player?.time() || 0;
+        await openSong(ev.song_id);
+        S.player?.seek(tm);
+        toast(t("Акорди й текст готові"), "", "ok", null, 3000);
+      }
+    } else if (ev.type === "sheet_error") {
+      toast(t("Не вдалося розпізнати акорди / текст"), ev.error, "err");
     } else if (ev.type === "mix_error") {
       toast(t("Помилка експорту"), ev.error, "err");
     }

@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import library, paths, runtime
+from . import library, lyrics, paths, runtime
 from .i18n import tr
 from .procutil import kill_tree, no_window
 
@@ -72,6 +72,7 @@ class JobQueue:
                 if not p.is_file():
                     continue
                 job = Job(next(self._ids), str(p), p.stem, dict(options))
+                job.options["tags"] = lyrics.read_tags(p)  # виконавець і назва — для пошуку тексту
                 if p.suffix.lower() not in AUDIO_EXTENSIONS:
                     job.status, job.error = "error", tr("Формат {ext} не підтримується", ext=p.suffix or tr("(без розширення)"))
                 self.jobs.append(job)
@@ -165,6 +166,8 @@ class JobQueue:
             "model": job.options.get("model", "htdemucs_6s"),
             "device": job.options.get("device", "auto"),
             "features": job.options.get("features", {}),
+            "artist": job.options.get("tags", {}).get("artist", ""),
+            "track": job.options.get("tags", {}).get("track", ""),
         }, ensure_ascii=False), encoding="utf-8")
 
         job.status, job.started = "running", time.time()
@@ -281,6 +284,30 @@ def _explain(tail: list[str]) -> str:
     if "no space left" in text or "errno 28" in text:
         return tr("Закінчилось місце на диску. Звільніть місце й натисніть «Спробувати ще раз».")
     return tail[-1] if tail else ""
+
+
+def run_sheet(job: dict) -> dict:
+    """Синхронно рахує акорди / будує лист «текст + акорди» (викликати не з UI-потоку)."""
+    jobs_dir = paths.home() / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_file = jobs_dir / f"sheet-{int(time.time() * 1000)}.json"
+    job_file.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            [str(runtime.env_python()), "-m", "bandsplit_engine", "sheet", str(job_file)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=runtime.engine_env(), timeout=900, **no_window(),
+        )
+    finally:
+        job_file.unlink(missing_ok=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith(PREFIX):
+            ev = json.loads(line[len(PREFIX):])
+            if ev.get("type") == "error":
+                raise RuntimeError(_explain([ev.get("message") or ""]) or ev.get("message"))
+            if ev.get("type") == "done":
+                return ev
+    raise RuntimeError(tr("Не вдалося розпізнати акорди:") + " " + (proc.stdout + proc.stderr).strip()[-300:])
 
 
 def run_mix(song_dir: Path, gains: dict[str, float], out: Path) -> str:

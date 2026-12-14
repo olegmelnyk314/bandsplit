@@ -4,6 +4,7 @@
     python -m bandsplit_engine run  <job.json>       → повна обробка пісні, події у stdout
     python -m bandsplit_engine mix  <mix.json>       → зведення вибраних стемів у файл
     python -m bandsplit_engine fetch <модель>        → завантажити модель поділу наперед
+    python -m bandsplit_engine sheet <sheet.json>    → акорди пісні й лист «текст + акорди»
 """
 from __future__ import annotations
 
@@ -62,6 +63,12 @@ def main(argv: list[str]) -> int:
 
             job = json.loads(open(rest[0], encoding="utf-8").read())
             run_job(job)
+            return 0
+        if cmd == "sheet":
+            from .sheet import run_sheet
+
+            job = json.loads(open(rest[0], encoding="utf-8").read())
+            run_sheet(job)
             return 0
         if cmd == "mix":
             from .mixdown import run_mix

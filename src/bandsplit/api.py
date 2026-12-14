@@ -6,12 +6,13 @@
 from __future__ import annotations
 
 import collections
+import json
 import logging
 import threading
 import webbrowser
 from pathlib import Path
 
-from . import __version__, bugreport, i18n, jobs, library, paths, runtime, selfinstall, updater
+from . import __version__, bugreport, i18n, jobs, library, lyrics, paths, runtime, selfinstall, updater
 from .i18n import tr
 from .procutil import move_to_recycle_bin, open_path, reveal
 from .settings import Settings
@@ -55,6 +56,7 @@ class Api:
         self._install_state: dict = {"running": False}
         self._queue = jobs.JobQueue(lambda: self._settings.library, self._push)
         self._mixes = 0
+        self._sheets: set[str] = set()
         self._status_cache: tuple[float, dict] | None = None
         self._updater = updater.Updater(self._push, lambda: bool(self._settings.data.get("check_updates", True)))
 
@@ -73,7 +75,7 @@ class Api:
 
     def busy(self) -> bool:
         """Чи йде зараз щось, що не можна обірвати (обробка, експорт міксу, встановлення)."""
-        return self._queue.busy() or self._mixes > 0 or bool(self._install_state.get("running"))
+        return self._queue.busy() or self._mixes > 0 or bool(self._sheets) or bool(self._install_state.get("running"))
 
     def _status_cached(self) -> dict:
         """runtime.status() запускає nvidia-smi — для звіту про помилку досить раз на хвилину."""
@@ -309,7 +311,65 @@ class Api:
         reveal(p)
         return True
 
+    # ---------------------------------------------------- текст і акорди ---
+    @_result
+    def lyrics_search(self, song_id: str, query: str | None = None) -> dict:
+        """Пошук тексту в LRCLIB. Без query — за тегами файлу або назвою пісні."""
+        p = library.load_song(self._settings.library, song_id)["project"]
+        q = (query or "").strip() or lyrics.guess_query(p["title"], p.get("artist", ""), p.get("track", ""))
+        try:
+            results = lyrics.search(q, p.get("duration"))
+        except OSError as exc:
+            raise RuntimeError(tr("Немає з'єднання з базою текстів (lrclib.net). Перевірте інтернет.")) from exc
+        return {"query": q, "results": results}
+
+    @_result
+    def sheet_make(self, song_id: str, lrclib_id: int | None = None, offset: float | None = None,
+                   recompute: bool = False) -> dict:
+        """У фоні: акорди (якщо ще немає) + лист з текстом. lrclib_id — новий текст з бази;
+        без нього — переробити з уже завантаженим текстом (наприклад, з іншим зсувом)."""
+        d = library.song_dir(self._settings.library, song_id)
+        if song_id in self._sheets:
+            return {"started": False}
+        lyr_file = d / "lyrics.json"
+        lyr = None
+        if lrclib_id:
+            try:
+                lyr = lyrics.fetch(int(lrclib_id))
+            except OSError as exc:
+                raise RuntimeError(tr("Немає з'єднання з базою текстів (lrclib.net). Перевірте інтернет.")) from exc
+            lyr_file.write_text(json.dumps(lyr, ensure_ascii=False), encoding="utf-8")
+        elif lyr_file.is_file():
+            try:
+                lyr = json.loads(lyr_file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                lyr = None
+        job = {"song_dir": str(d), "recompute": bool(recompute), "lyrics": lyr,
+               "offset": None if offset is None else max(-60.0, min(60.0, float(offset)))}
+        self._sheets.add(song_id)
+
+        def work() -> None:
+            try:
+                jobs.run_sheet(job)
+                self._push({"type": "sheet_done", "song_id": song_id})
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Акорди / текст")
+                self._push({"type": "sheet_error", "song_id": song_id, "error": str(exc)})
+            finally:
+                self._sheets.discard(song_id)
+
+        threading.Thread(target=work, name="sheet", daemon=True).start()
+        return {"started": True}
+
+    @_result
+    def save_song_prefs(self, song_id: str, prefs: dict) -> dict:
+        return library.update_project(self._settings.library, song_id, {"prefs": library.clean_prefs(prefs)})["prefs"]
+
     # ------------------------------------------------------- налаштування ---
+    @_result
+    def save_metronome(self, data: dict) -> dict:
+        return self._settings.update({"metronome": data})["metronome"]
+
     @_result
     def save_settings(self, data: dict) -> dict:
         out = self._settings.update(data)
