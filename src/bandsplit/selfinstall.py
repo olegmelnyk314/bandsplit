@@ -189,9 +189,24 @@ def install(desktop: bool = True) -> Path:
     return exe
 
 
+def child_env() -> dict[str, str]:
+    """Середовище для запуску ІНШОЇ копії BandSplit.exe з цієї.
+
+    Програма — «один файл» PyInstaller: при старті розпаковується в тимчасову папку _MEI…
+    і пише її в службові змінні (_PYI_*, _MEIPASS2). Якщо нова копія їх успадкує, вона вирішить,
+    що вже розпакована, і шукатиме бібліотеки в папці СТАРОЇ копії — а та її видаляє при виході.
+    Звідси «Cannot find Microsoft.Web.WebView2.Core.dll» після оновлення."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI", "_MEI"))}
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # офіційний спосіб PyInstaller ≥ 6.10
+    mei = getattr(sys, "_MEIPASS", None)
+    if mei and env.get("PATH"):
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not p.startswith(mei))
+    return env
+
+
 def launch(exe: Path, *args: str) -> None:
     flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen([str(exe), *args], creationflags=flags, close_fds=True, cwd=str(exe.parent))
+    subprocess.Popen([str(exe), *args], creationflags=flags, close_fds=True, cwd=str(exe.parent), env=child_env())
 
 
 def handoff_on_start() -> bool:

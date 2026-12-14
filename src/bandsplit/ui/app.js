@@ -196,9 +196,33 @@ function renderSidebar() {
   renderBanner();
 }
 
+// ------------------------------------------------------------- оновлення ---
+function busyJobs() { return S.queue.some((j) => ["queued", "running"].includes(j.status)); }
+
+/** Одна дія «Оновити»: завантажити → одразу встановити й перезапуститись. */
+async function startUpdate() {
+  if (busyJobs()) { toast(t("Зачекайте завершення обробки."), t("Оновлення почнеться, щойно черга звільниться — або натисніть ще раз пізніше."), "err"); return; }
+  S.autoApply = true;
+  S.bannerHidden = false;
+  if (S.update?.status === "ready") return applyUpdate();
+  try { S.update = await api("update_download"); } catch (e) { S.autoApply = false; toast(t("Не вдалося"), e.message, "err"); }
+  renderBanner();
+}
+
+async function applyUpdate() {
+  S.autoApply = false;
+  if (busyJobs()) { toast(t("Зачекайте завершення обробки."), "", "err"); renderBanner(); return; }
+  try {
+    await api("update_apply");
+    document.body.innerHTML = `<div class="restarting">${icon("refresh")}<p>${esc(t("Оновлюю й перезапускаю…"))}</p></div>`;
+  } catch (e) { toast(t("Не вдалося оновити"), e.message, "err"); }
+}
+
 // ---------------------------------------------------------------- банер ---
 function renderBanner() {
   const u = S.update || {};
+  if (u.status === "ready" && S.autoApply) { applyUpdate(); return; }
+  if (u.status === "error") S.autoApply = false;
   const el = $("#banner");
   let html = "";
   const skipped = S.settings?.skipped_version && S.settings.skipped_version === u.version;
@@ -206,13 +230,13 @@ function renderBanner() {
     const notes = u.notes ? `<button class="link" id="b-notes">${esc(t("Що нового?"))}</button>` : "";
     let actions;
     if (u.status === "downloading") {
-      actions = `<div class="mini-progress"><b style="width:${u.progress || 0}%"></b></div><span class="muted">${Math.round(u.progress || 0)}%</span>`;
+      actions = `<span class="muted">${esc(t("Завантажую оновлення…"))}</span><div class="mini-progress"><b style="width:${u.progress || 0}%"></b></div><span class="muted">${Math.round(u.progress || 0)}%</span>`;
     } else if (u.status === "ready") {
-      actions = `<button class="btn sm primary" id="b-apply">${icon("refresh")}${esc(t("Перезапустити й оновити"))}</button>`;
+      actions = `<button class="btn sm primary" id="b-apply">${icon("refresh")}${esc(t("Оновити й перезапустити"))}</button>`;
     } else if (!u.can_apply) {
       actions = `<button class="btn sm primary" id="b-page">${icon("external")}${esc(t("Сторінка завантаження"))}</button>`;
     } else {
-      actions = `<button class="btn sm primary" id="b-download">${icon("download")}${esc(t("Оновити"))}</button>`;
+      actions = `<button class="btn sm primary" id="b-download">${icon("refresh")}${esc(t("Оновити зараз"))}</button>`;
     }
     const err = u.status === "error" && u.error ? `<span class="b-err">${esc(u.error)}</span>` : "";
     html = `<div class="banner">${icon("sparkle")}<div class="b-text"><b>${esc(t("Доступна нова версія {v}", { v: u.version }))}</b>
@@ -228,12 +252,8 @@ function renderBanner() {
   if (!setHtml(el, html)) return;
   el.hidden = !html;
   const on = (sel, fn) => { const b = $(sel, el); if (b) b.onclick = fn; };
-  on("#b-download", () => api("update_download").catch((e) => toast(t("Не вдалося"), e.message, "err")));
-  on("#b-apply", async () => {
-    if (S.queue.some((j) => ["queued", "running"].includes(j.status))) { toast(t("Зачекайте завершення обробки."), "", "err"); return; }
-    try { await api("update_apply"); document.body.innerHTML = `<div class="restarting">${icon("refresh")}<p>${esc(t("Оновлюю й перезапускаю…"))}</p></div>`; }
-    catch (e) { toast(t("Не вдалося оновити"), e.message, "err"); }
-  });
+  on("#b-download", startUpdate);
+  on("#b-apply", applyUpdate);
   on("#b-page", () => api("open_url", u.page));
   on("#b-notes", () => modal({
     title: t("Що нового у версії {v}", { v: u.version }),
@@ -585,6 +605,9 @@ function renderSong() {
           <button class="zbtn" id="z-out" title="${esc(t("Віддалити (−)"))}">−</button>
           <button class="zbtn" id="z-in" title="${esc(t("Наблизити (+). Або Ctrl + коліщатко над хвилями"))}">+</button>
           <button class="zbtn wide" id="z-fit" title="${esc(t("Уся пісня (0)"))}">${esc(t("Уся"))}</button>
+          <span class="zsep"></span>
+          <button class="zbtn ico" id="cur-sel" title="${esc(t("Виділення: протягніть, щоб виділити фрагмент (V)"))}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M20 4v16"/><path d="M8 12h8M8 12l3-3M8 12l3 3M16 12l-3-3M16 12l-3 3"/></svg></button>
+          <button class="zbtn ico" id="cur-hand" title="${esc(t("Рука: тягніть, щоб рухати наближену пісню (H). Середня кнопка миші — завжди рука"))}"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg></button>
         </div><div class="ruler" id="ruler"><canvas></canvas><div class="zoom-bar" id="zoom-bar" hidden><i></i></div></div></div>
       <div class="lanes" id="lanes">
         ${chordRowHtml(p)}
@@ -782,8 +805,41 @@ function bindSong(player, data, lanes) {
   // клік по доріжці акордів — перемотати
   $("#chord-lane").onmousedown = (e) => { e.preventDefault(); startDrag(e, $("#chord-lane").getBoundingClientRect()); };
 
-  // клік — перемотати, протягування — виділити цикл
+  // режим курсора: «виділення» (протягування — цикл) або «рука» (протягування — рух наближеної пісні)
+  let cursorMode = localStorage.getItem("bs.cursor") === "hand" ? "hand" : "select";
+  const setCursor = (m) => {
+    cursorMode = m;
+    localStorage.setItem("bs.cursor", m);
+    $("#cur-sel").classList.toggle("on", m === "select");
+    $("#cur-hand").classList.toggle("on", m === "hand");
+    $("#tracks").classList.toggle("hand", m === "hand");
+  };
+  setCursor(cursorMode);
+  $("#cur-sel").onclick = () => setCursor("select");
+  $("#cur-hand").onclick = () => setCursor("hand");
+
+  // рука: тягнути — рухати вікно зуму; клік без руху — перемотати
+  const startPan = (e, rect) => {
+    const a0 = view.a, span = view.b - view.a;
+    let moved = false;
+    $("#tracks").classList.add("grabbing");
+    const move = (ev) => {
+      if (Math.abs(ev.clientX - e.clientX) > 4) moved = true;
+      if (moved && span < p.duration - 0.01) setView(a0 - ((ev.clientX - e.clientX) / rect.width) * span, span);
+    };
+    const up = (ev) => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", up);
+      $("#tracks").classList.remove("grabbing");
+      if (!moved && ev.button === 0) player.seek(x2t(e.clientX, rect));
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
+
+  // клік — перемотати, протягування — виділити цикл (або рух, якщо обрано руку / середня кнопка)
   const startDrag = (e, rect) => {
+    if (e.button === 1 || cursorMode === "hand") return startPan(e, rect);
     const t0 = x2t(e.clientX, rect);
     let moved = false;
     const move = (ev) => {
@@ -811,7 +867,7 @@ function bindSong(player, data, lanes) {
   };
   laneEls.forEach((el) => {
     const wave = el.querySelector(".wave");
-    wave.onmousedown = (e) => { if (e.button === 0) { e.preventDefault(); startDrag(e, wave.getBoundingClientRect()); } };
+    wave.onmousedown = (e) => { if (e.button === 0 || e.button === 1) { e.preventDefault(); startDrag(e, wave.getBoundingClientRect()); } };
   });
   $("#ruler").onmousedown = (e) => {
     e.preventDefault();
@@ -987,6 +1043,8 @@ function bindSong(player, data, lanes) {
     else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") zoomAt(2);
     else if (e.key === "-" || e.code === "NumpadSubtract") zoomAt(0.5);
     else if (e.key === "0" || e.code === "Numpad0") setView(0, p.duration);
+    else if (e.code === "KeyH" || k === "h") setCursor("hand");
+    else if (e.code === "KeyV" || k === "v") setCursor("select");
     else if (e.code === "BracketLeft") $("#t-pitch-down").click();
     else if (e.code === "BracketRight") $("#t-pitch-up").click();
     else if (/^[1-9]$/.test(e.key)) { const el = laneEls[+e.key - 1]; el?.querySelector(".ms.s").click(); }
@@ -1344,6 +1402,7 @@ function showSettings() {
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn sm" id="set-upd-check">${esc(t("Перевірити зараз"))}</button>
         <span class="muted" id="set-upd-status" style="font-size:12.5px">${esc(updateStatusText(u))}</span>
+        <button class="btn sm primary" id="set-upd-go" ${["available", "ready"].includes(u.status) && u.can_apply ? "" : "hidden"}>${icon("refresh")}${esc(t("Оновити зараз"))}</button>
       </div>
     </div>
     <div class="card" style="padding:14px">
@@ -1377,8 +1436,10 @@ function showSettings() {
     S.bannerHidden = false;
     if (S.settings.skipped_version) S.settings = await api("save_settings", { skipped_version: "" });
     $("#set-upd-status", body).textContent = updateStatusText(S.update);
+    $("#set-upd-go", body).hidden = !(["available", "ready"].includes(S.update.status) && S.update.can_apply);
     renderBanner();
   };
+  $("#set-upd-go", body).onclick = () => { m.close(); startUpdate(); };
   $("#set-logs", body).onclick = () => api("open_logs");
   $("#set-report", body).onclick = () => { m.close(); showFeedback("bug"); };
   $("#set-repo", body).onclick = (e) => { e.preventDefault(); api("open_url", `https://github.com/${S.data.repo}`); };

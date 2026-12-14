@@ -470,3 +470,10 @@ details.advanced[open] > summary { margin-bottom: 12px; }
 .menu.float { position: fixed; right: auto; top: 0; z-index: 60; }
 .text-input { width: 100%; background: var(--panel); border: 1px solid var(--line-2); color: var(--text); border-radius: 9px; padding: 9px 11px; font-size: 14px; }
 .text-input:focus { outline: none; border-color: var(--accent); }
+
+/* режим курсора над доріжками */
+.zsep { width: 1px; height: 16px; background: var(--line-2); margin: 0 3px; }
+.zbtn.ico { display: grid; place-items: center; padding: 0 4px; }
+
+.tracks-wrap.hand .wave, .tracks-wrap.hand .ruler canvas, .tracks-wrap.hand #chord-lane { cursor: grab; }
+.tracks-wrap.grabbing, .tracks-wrap.grabbing * { cursor: grabbing !important; }

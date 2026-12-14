@@ -107,5 +107,22 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(Settings(path).data["model"], "htdemucs_6s")
 
 
+class RelaunchEnvTests(unittest.TestCase):
+    def test_child_does_not_inherit_onefile_state(self):
+        """Після оновлення нова копія не має брати тимчасову папку старої (вона вже видалена)."""
+        import os
+        from unittest import mock
+
+        from bandsplit import selfinstall
+
+        fake = {"_PYI_APPLICATION_HOME_DIR": r"C:\T\_MEI123", "_PYI_ARCHIVE_FILE": r"C:\P\BandSplit.exe",
+                "_PYI_PARENT_PROCESS_LEVEL": "1", "_MEIPASS2": "x", "BANDSPLIT_LIBRARY": "lib", "PATH": r"C:\Windows"}
+        with mock.patch.dict(os.environ, fake, clear=True):
+            env = selfinstall.child_env()
+        self.assertFalse([k for k in env if k.startswith(("_PYI", "_MEI"))])
+        self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
+        self.assertEqual(env["BANDSPLIT_LIBRARY"], "lib")
+
+
 if __name__ == "__main__":
     unittest.main()
