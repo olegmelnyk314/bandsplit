@@ -241,5 +241,17 @@ class LyricsTests(unittest.TestCase):
         self.assertIn("q=a+song", get.call_args[0][0])
 
 
+class ExportRangeTests(unittest.TestCase):
+    def test_opts_and_name(self):
+        from bandsplit import api
+
+        o = api._mix_opts({"start": 5, "end": 17.4, "rate": 0.9, "semitones": 2})
+        self.assertEqual(api._mix_suffix(o), " (0'05–0'17, 90%, +2)")
+        self.assertEqual(api._mix_suffix(api._mix_opts(None)), "")
+        self.assertEqual(api._mix_opts({"rate": 9, "semitones": -40})["rate"], 1.5)
+        with self.assertRaises(ValueError):
+            api._mix_opts({"start": 5, "end": 5.1})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,13 +20,16 @@ function chordColor(label, alpha = 1) {
   return `hsla(${ROOT_HUES[c.root]}, ${minor ? 45 : 70}%, ${minor ? 52 : 60}%, ${alpha})`;
 }
 
-function drawChordLane(canvas, list, duration, semi, flats, current = -1) {
+function drawChordLane(canvas, list, duration, semi, flats, current = -1, view = null) {
   const { w, h, dpr, ctx } = fitCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
   ctx.font = `600 ${12 * dpr}px "Segoe UI", sans-serif`;
   ctx.textBaseline = "middle";
+  const vw = viewOf(duration, view);
+  const sx = (t) => ((t - vw.a) / (vw.b - vw.a)) * w;
   list.forEach(([a, b, label], i) => {
-    const x0 = (a / duration) * w, x1 = (b / duration) * w;
+    if (b < vw.a || a > vw.b) return;
+    const x0 = Math.max(-2, sx(a)), x1 = Math.min(w + 2, sx(b));
     ctx.fillStyle = chordColor(label, i === current ? 0.55 : 0.22);
     ctx.fillRect(x0 + dpr, 5 * dpr, Math.max(1, x1 - x0 - 2 * dpr), h - 10 * dpr);
     const name = chordName(label, semi, flats);
@@ -112,7 +115,7 @@ function bindSheet(player, data, metro) {
   const lane = $("#chord-lane canvas");
   let semi = player.semitones, flats = songFlats(p.key, semi), cur = -2, sheet = null, activeEl = null;
 
-  const drawLane = () => lane && drawChordLane(lane, list, p.duration, semi, flats, cur);
+  const drawLane = () => lane && drawChordLane(lane, list, p.duration, semi, flats, cur, S.zoomView?.id === data.id ? S.zoomView : null);
   const renderBody = () => {
     const body = $("#sheet-body");
     if (!body) return;

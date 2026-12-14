@@ -45,6 +45,39 @@ def _result(fn):
     return wrapper
 
 
+def _mix_opts(opts) -> dict:
+    """Перевірені параметри фрагмента / темпу / тону для експорту."""
+    o = opts if isinstance(opts, dict) else {}
+
+    def num(k, lo, hi):
+        try:
+            v = float(o.get(k))
+        except (TypeError, ValueError):
+            return None
+        return min(hi, max(lo, v)) if v == v else None
+
+    out = {"start": num("start", 0, 86400), "end": num("end", 0, 86400),
+           "rate": num("rate", 0.4, 1.5) or 1.0, "semitones": int(num("semitones", -12, 12) or 0)}
+    if out["start"] is not None and out["end"] is not None and out["end"] - out["start"] < 0.2:
+        raise ValueError(tr("Фрагмент закороткий — виберіть хоча б пів секунди."))
+    return out
+
+
+def _mix_suffix(o: dict) -> str:
+    def ts(t):
+        m, s = divmod(int(round(t)), 60)
+        return f"{m}'{s:02d}"  # двокрапки в назвах файлів Windows не дозволяє
+
+    parts = []
+    if o["start"] is not None or o["end"] is not None:
+        parts.append(f"{ts(o['start'] or 0)}–{ts(o['end']) if o['end'] is not None else tr('кінець')}")
+    if abs(o["rate"] - 1) > 1e-3:
+        parts.append(f"{round(o['rate'] * 100)}%")
+    if o["semitones"]:
+        parts.append(f"{o['semitones']:+d}")
+    return f" ({', '.join(parts)})" if parts else ""
+
+
 class Api:
     def __init__(self, settings: Settings, media_base: str) -> None:
         self._settings = settings
@@ -276,12 +309,14 @@ class Api:
         return library.list_songs(self._settings.library)
 
     @_result
-    def export_mix(self, song_id: str, gains: dict, label: str, fmt: str = "mp3") -> dict:
-        """Зводить доріжки з указаною гучністю у файл у папці «Мікси» пісні (у фоні)."""
+    def export_mix(self, song_id: str, gains: dict, label: str, fmt: str = "mp3", opts: dict | None = None) -> dict:
+        """Зводить доріжки з указаною гучністю у файл у папці «Мікси» пісні (у фоні).
+        opts: {start, end — фрагмент у секундах; rate — темп; semitones — тон}."""
         d = library.song_dir(self._settings.library, song_id)
         fmt = fmt if fmt in ("mp3", "wav", "flac") else "mp3"
         title = library.load_song(self._settings.library, song_id)["project"]["title"]
-        name = library.safe_title(f"{title} — {label}") + f".{fmt}"
+        extra = _mix_opts(opts)
+        name = library.safe_title(f"{title} — {label}{_mix_suffix(extra)}") + f".{fmt}"
         # папка міксів не повинна залежати від того, яка мова зараз увімкнена
         mix_dir = next((d / n for n in MIX_DIRS if (d / n).is_dir()), d / tr("Мікси"))
         out = mix_dir / name
@@ -291,7 +326,7 @@ class Api:
 
         def work() -> None:
             try:
-                path = jobs.run_mix(d, clean, out)
+                path = jobs.run_mix(d, clean, out, extra)
                 self._push({"type": "mix_done", "song_id": song_id, "path": path, "name": name})
             except Exception as exc:  # noqa: BLE001
                 log.exception("Зведення")

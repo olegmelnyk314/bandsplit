@@ -180,7 +180,12 @@ function fitCanvas(canvas) {
   return { w, h, dpr, ctx: canvas.getContext("2d") };
 }
 
-function drawWave(canvas, peaks, color, alpha = 1, widthPx = null) {
+/** Вікно перегляду (зум): {a, b} у секундах; null — уся пісня. */
+function viewOf(duration, view) {
+  return view && view.b > view.a ? { a: view.a, b: view.b } : { a: 0, b: duration };
+}
+
+function drawWave(canvas, peaks, color, alpha = 1, widthPx = null, view = null, duration = 0) {
   if (widthPx) canvas.style.width = widthPx + "px";
   const { w, h, dpr, ctx } = fitCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
@@ -192,12 +197,14 @@ function drawWave(canvas, peaks, color, alpha = 1, widthPx = null) {
   const n = Math.floor(w / step);
   let maxPeak = 0;
   for (const p of peaks) if (p > maxPeak) maxPeak = p;
+  const vw = duration ? viewOf(duration, view) : { a: 0, b: 1 };
+  const f0 = duration ? vw.a / duration : 0, f1 = duration ? vw.b / duration : 1;
   const norm = maxPeak > 0 ? Math.min(4, 0.95 / maxPeak) : 1; // тихі доріжки трохи підсилюємо візуально
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
   for (let i = 0; i < n; i++) {
-    const from = Math.floor((i / n) * peaks.length);
-    const to = Math.max(from + 1, Math.floor(((i + 1) / n) * peaks.length));
+    const from = Math.min(peaks.length - 1, Math.floor((f0 + (i / n) * (f1 - f0)) * peaks.length));
+    const to = Math.max(from + 1, Math.floor((f0 + ((i + 1) / n) * (f1 - f0)) * peaks.length));
     let v = 0;
     for (let k = from; k < to; k++) if (peaks[k] > v) v = peaks[k];
     const amp = Math.max(dpr, Math.sqrt(Math.min(1, v * norm)) * (mid - 6 * dpr));
@@ -206,10 +213,11 @@ function drawWave(canvas, peaks, color, alpha = 1, widthPx = null) {
   ctx.globalAlpha = 1;
 }
 
-function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0) {
+function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0, view = null) {
   const { w, h, dpr, ctx } = fitCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
-  const x = (t) => (t / duration) * w;
+  const vw = viewOf(duration, view);
+  const x = (t) => ((t - vw.a) / (vw.b - vw.a)) * w;
   ctx.font = `${11 * dpr}px "Segoe UI", sans-serif`;
   ctx.textBaseline = "middle";
   if (beats && beats.length > 8) {
@@ -217,6 +225,7 @@ function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0) {
     const barPx = x(beats[Math.min(meter, beats.length - 1)]) - x(beats[0]);
     const every = Math.max(1, Math.ceil((34 * dpr) / Math.max(1, barPx)));
     for (let i = 0; i < beats.length; i++) {
+      if (beats[i] < vw.a - 1 || beats[i] > vw.b + 1) continue;
       const bx = Math.round(x(beats[i])) + 0.5;
       const pos = i - downbeat;
       const isBar = ((pos % meter) + meter) % meter === 0;
@@ -233,8 +242,9 @@ function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0) {
       }
     }
   } else {
-    const stepS = duration > 300 ? 30 : duration > 120 ? 15 : 5;
-    for (let t = 0; t < duration; t += stepS) {
+    const span = vw.b - vw.a;
+    const stepS = span > 300 ? 30 : span > 120 ? 15 : span > 40 ? 5 : span > 12 ? 2 : 1;
+    for (let t = Math.ceil(vw.a / stepS) * stepS; t < vw.b; t += stepS) {
       const bx = Math.round(x(t)) + 0.5;
       ctx.strokeStyle = "rgba(255,255,255,.25)";
       ctx.beginPath(); ctx.moveTo(bx, h * 0.5); ctx.lineTo(bx, h); ctx.stroke();

@@ -332,12 +332,13 @@ def run_sheet(job: dict, on_progress=None) -> dict:
     raise RuntimeError(tr("Не вдалося розпізнати акорди:") + " " + "\n".join(out).strip()[-300:])
 
 
-def run_mix(song_dir: Path, gains: dict[str, float], out: Path) -> str:
+def run_mix(song_dir: Path, gains: dict[str, float], out: Path, opts: dict | None = None) -> str:
     """Синхронно зводить доріжки (викликати не з UI-потоку). Повертає шлях або кидає помилку."""
     jobs_dir = paths.home() / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
     job_file = jobs_dir / f"mix-{int(time.time() * 1000)}.json"
-    job_file.write_text(json.dumps({"song_dir": str(song_dir), "gains": gains, "out": str(out)}, ensure_ascii=False), encoding="utf-8")
+    job_file.write_text(json.dumps({"song_dir": str(song_dir), "gains": gains, "out": str(out), **(opts or {})},
+                                   ensure_ascii=False), encoding="utf-8")
     try:
         proc = subprocess.run(
             [str(runtime.env_python()), "-m", "bandsplit_engine", "mix", str(job_file)],

@@ -208,5 +208,19 @@ class ChordsAndSheetTests(unittest.TestCase):
         self.assertIn("Am", text.splitlines()[2])
 
 
+class MixRangeTests(unittest.TestCase):
+    def test_cut_with_fades(self):
+        import numpy as np
+
+        from bandsplit_engine.mixdown import cut
+
+        x = np.ones((2, 44100 * 10), dtype=np.float32)
+        y = cut(x, 44100, 2.0, 5.0)
+        self.assertEqual(y.shape[1], 44100 * 3)
+        self.assertEqual(float(y[0, 0]), 0.0)  # плавний вхід — без клацання
+        self.assertEqual(float(y[0, 44100]), 1.0)
+        self.assertIs(cut(x, 44100, None, None), x)
+
+
 if __name__ == "__main__":
     unittest.main()

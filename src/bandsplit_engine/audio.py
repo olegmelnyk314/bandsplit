@@ -71,6 +71,25 @@ def encode(src_wav: Path, dest: Path, bitrate: str = "320k") -> None:
         raise RuntimeError(tr("Помилка кодування: ") + proc.stderr.decode("utf-8", "replace").strip()[-300:])
 
 
+def stretch(src_wav: Path, dest: Path, sr: int, rate: float, semitones: int) -> None:
+    """Темп (rate: 0.4..1.5, без зміни тону) і тон (±12 півтонів, без зміни темпу) — фільтрами ffmpeg."""
+    f = 2.0 ** (semitones / 12.0)
+    filters = []
+    if semitones:
+        filters += [f"asetrate={sr * f:.3f}", f"aresample={sr}"]
+    tempo = rate / f  # asetrate змінює й швидкість — компенсуємо в atempo
+    while tempo < 0.5:  # один atempo приймає 0.5..100
+        filters.append("atempo=0.5")
+        tempo /= 0.5
+    if abs(tempo - 1.0) > 1e-4:
+        filters.append(f"atempo={tempo:.6f}")
+    cmd = [ffmpeg_exe(), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(src_wav),
+           "-af", ",".join(filters) or "anull", "-c:a", "pcm_s16le", str(dest)]
+    proc = subprocess.run(cmd, capture_output=True, **_NO_WINDOW)
+    if proc.returncode != 0:
+        raise RuntimeError(tr("Помилка зміни темпу / тону: ") + proc.stderr.decode("utf-8", "replace").strip()[-300:])
+
+
 def peaks(audio: np.ndarray, buckets: int = 1800) -> list[float]:
     """Огинаюча для відображення хвилі: максимум |сигналу| у кожному з buckets відрізків."""
     mono = np.abs(audio).max(axis=0)

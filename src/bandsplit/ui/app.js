@@ -567,7 +567,11 @@ function renderSong() {
     </div>
 
     <div class="tracks-wrap" id="tracks">
-      <div class="ruler-row"><div class="hint">${esc(p.beats?.length ? t("такти") : t("час"))}</div><div class="ruler" id="ruler"><canvas></canvas></div></div>
+      <div class="ruler-row"><div class="hint zoom-ctl">
+          <button class="zbtn" id="z-out" title="${esc(t("Віддалити (−)"))}">−</button>
+          <button class="zbtn" id="z-in" title="${esc(t("Наблизити (+). Або Ctrl + коліщатко над хвилями"))}">+</button>
+          <button class="zbtn wide" id="z-fit" title="${esc(t("Уся пісня (0)"))}">${esc(t("Уся"))}</button>
+        </div><div class="ruler" id="ruler"><canvas></canvas><div class="zoom-bar" id="zoom-bar" hidden><i></i></div></div></div>
       <div class="lanes" id="lanes">
         ${chordRowHtml(p)}
         ${lanes.map((l, i) => `
@@ -590,7 +594,7 @@ function renderSong() {
       <div class="shortcuts">
         <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
         <span><span class="kbd">L</span> ${esc(t("цикл"))}</span><span><span class="kbd">1</span>–<span class="kbd">9</span> ${esc(t("соло"))}</span>
-        <span><span class="kbd">K</span> ${esc(t("метроном"))}</span><span><span class="kbd">O</span> ${esc(t("оригінал"))}</span><span>${esc(t("Протягніть по хвилі — виділити фрагмент для циклу"))}</span>
+        <span><span class="kbd">K</span> ${esc(t("метроном"))}</span><span><span class="kbd">O</span> ${esc(t("оригінал"))}</span><span><span class="kbd">+</span><span class="kbd">−</span> ${esc(t("зум"))}</span><span>${esc(t("Протягніть по хвилі — виділити фрагмент для циклу"))}</span>
       </div>
     </div>
   </section>`;
@@ -662,6 +666,22 @@ function bindSong(player, data, lanes) {
   const timeEl = $("#t-time");
   const ctlW = () => laneEls[0]?.querySelector(".ctl").offsetWidth || 232;
 
+  // --- зум: видиме вікно {a, b} у секундах ---
+  if (S.zoomView?.id !== data.id) S.zoomView = { id: data.id, a: 0, b: p.duration };
+  const view = S.zoomView;
+  const MIN_SPAN = Math.min(p.duration, 3);
+  const setView = (a, span) => {
+    span = Math.max(MIN_SPAN, Math.min(p.duration, span));
+    a = Math.max(0, Math.min(p.duration - span, a));
+    view.a = a; view.b = a + span;
+    requestAnimationFrame(draw);
+  };
+  const zoomAt = (factor, t) => {
+    const span = view.b - view.a, ns = Math.max(MIN_SPAN, Math.min(p.duration, span / factor));
+    const at = t ?? (player.time() >= view.a && player.time() <= view.b ? player.time() : (view.a + view.b) / 2);
+    setView(at - ((at - view.a) / span) * ns, ns);
+  };
+
   // --- хвилі ---
   const draw = () => {
     const waveW = laneEls[0]?.querySelector(".wave").clientWidth || 0;
@@ -669,11 +689,19 @@ function bindSong(player, data, lanes) {
     laneEls.forEach((el, i) => {
       const l = lanes[i];
       const peaks = data.peaks[l.id] || [];
-      drawWave(el.querySelector("canvas.base"), peaks, l.color, 0.38);
+      drawWave(el.querySelector("canvas.base"), peaks, l.color, 0.38, null, view, p.duration);
       el.querySelector(".played").style.setProperty("--full-w", waveW + "px");
-      drawWave(el.querySelector("canvas.full"), peaks, l.color, 1, waveW);
+      drawWave(el.querySelector("canvas.full"), peaks, l.color, 1, waveW, view, p.duration);
     });
-    drawRuler($("#ruler canvas"), p.duration, p.beats, metro.o.meter, metro.o.downbeat);
+    drawRuler($("#ruler canvas"), p.duration, p.beats, metro.o.meter, metro.o.downbeat, view);
+    const zb = $("#zoom-bar"), zoomed = view.b - view.a < p.duration - 0.01;
+    zb.hidden = !zoomed;
+    if (zoomed) {
+      const th = $("i", zb);
+      th.style.left = (view.a / p.duration) * 100 + "%";
+      th.style.width = Math.max(1.5, ((view.b - view.a) / p.duration) * 100) + "%";
+    }
+    $("#z-fit").classList.toggle("on", zoomed);
     sheetUi?.drawLane();
     update(player.time());
   };
@@ -708,20 +736,30 @@ function bindSong(player, data, lanes) {
   syncLanes();
 
   // --- відтворення й час ---
-  const x2t = (clientX, rect) => Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * p.duration;
+  const x2t = (clientX, rect) => view.a + Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * (view.b - view.a);
   const update = (tm) => {
+    // під час відтворення вікно зуму «перегортається» слідом за курсором
+    const span = view.b - view.a;
+    if (player.playing && span < p.duration - 0.01 && (tm > view.b || tm < view.a)) {
+      setView(tm - span * 0.05, span);
+      return;
+    }
     sheetUi?.update(tm);
     const w = overlay.clientWidth;
-    playhead.style.left = (tm / p.duration) * w + "px";
+    const fx = (t) => ((t - view.a) / span) * w;
+    playhead.style.left = fx(tm) + "px";
+    playhead.hidden = tm < view.a || tm > view.b;
     timeEl.innerHTML = `${fmtTime(tm)} <small>/ ${fmtTime(p.duration)}</small>`;
-    const frac = (tm / p.duration) * 100;
+    const frac = Math.max(0, Math.min(1, (tm - view.a) / span)) * 100;
     laneEls.forEach((el) => (el.querySelector(".played").style.width = frac + "%"));
     playBtn.innerHTML = icon(player.playing ? "pause" : "play");
     const L = player.loop;
-    loopEl.hidden = !(L.b > L.a);
-    if (L.b > L.a) {
-      loopEl.style.left = (L.a / p.duration) * w + "px";
-      loopEl.style.width = ((L.b - L.a) / p.duration) * w + "px";
+    const vis = L.b > L.a && L.b > view.a && L.a < view.b;
+    loopEl.hidden = !vis;
+    if (vis) {
+      const x0 = Math.max(0, fx(L.a)), x1 = Math.min(w, fx(L.b));
+      loopEl.style.left = x0 + "px";
+      loopEl.style.width = x1 - x0 + "px";
       loopEl.classList.toggle("off", !L.on);
     }
   };
@@ -761,7 +799,45 @@ function bindSong(player, data, lanes) {
     const wave = el.querySelector(".wave");
     wave.onmousedown = (e) => { if (e.button === 0) { e.preventDefault(); startDrag(e, wave.getBoundingClientRect()); } };
   });
-  $("#ruler").onmousedown = (e) => { e.preventDefault(); startDrag(e, $("#ruler").getBoundingClientRect()); };
+  $("#ruler").onmousedown = (e) => {
+    e.preventDefault();
+    if (e.target.closest("#zoom-bar")) return;
+    startDrag(e, $("#ruler").getBoundingClientRect());
+  };
+
+  // зум: кнопки, Ctrl + коліщатко (навколо курсора), Shift + коліщатко / тачпад убік — прокрутка
+  $("#z-in").onclick = () => zoomAt(2);
+  $("#z-out").onclick = () => zoomAt(0.5);
+  $("#z-fit").onclick = () => setView(0, p.duration);
+  const onWheel = (e) => {
+    const rect = $("#ruler").getBoundingClientRect();
+    if (e.clientX < rect.left) return; // над панеллю керування доріжками — звичайна прокрутка
+    if (e.ctrlKey) {
+      e.preventDefault();
+      zoomAt(Math.pow(1.0018, -e.deltaY), x2t(e.clientX, rect));
+    } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+      if (view.b - view.a >= p.duration - 0.01) return;
+      e.preventDefault();
+      const d = (e.shiftKey ? e.deltaY : e.deltaX) || e.deltaY;
+      setView(view.a + (d / rect.width) * (view.b - view.a), view.b - view.a);
+    }
+  };
+  $("#lanes").addEventListener("wheel", onWheel, { passive: false });
+  $("#ruler").addEventListener("wheel", onWheel, { passive: false });
+  // смуга під лінійкою: перетягніть, щоб прокрутити наближену пісню
+  $("#zoom-bar").onmousedown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const bar = $("#zoom-bar").getBoundingClientRect();
+    const span = view.b - view.a;
+    const thumb = $("#zoom-bar i").getBoundingClientRect();
+    const grab = e.target.tagName === "I" ? e.clientX - thumb.left : thumb.width / 2;
+    const move = (ev) => setView(((ev.clientX - grab - bar.left) / bar.width) * p.duration, span);
+    move(e);
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  };
 
   const updateLoopUi = () => {
     const L = player.loop;
@@ -894,6 +970,9 @@ function bindSong(player, data, lanes) {
     else if (e.code === "KeyL" || k === "l") $("#t-loop").click();
     else if (e.code === "KeyK" || k === "k") toggleClick();
     else if (e.code === "KeyO" || k === "o") toggleCompare();
+    else if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") zoomAt(2);
+    else if (e.key === "-" || e.code === "NumpadSubtract") zoomAt(0.5);
+    else if (e.key === "0" || e.code === "Numpad0") setView(0, p.duration);
     else if (e.code === "BracketLeft") $("#t-pitch-down").click();
     else if (e.code === "BracketRight") $("#t-pitch-up").click();
     else if (/^[1-9]$/.test(e.key)) { const el = laneEls[+e.key - 1]; el?.querySelector(".ms.s").click(); }
@@ -982,6 +1061,7 @@ function metroMenu(metro, p, prefs, apply) {
 }
 
 function exportMenu(player, data, lanes) {
+  const p = data.project;
   const stems = lanes.filter((l) => l.kind === "stem");
   const fmt = S.settings.export_format || "mp3";
   const current = () => {
@@ -998,11 +1078,41 @@ function exportMenu(player, data, lanes) {
       return { label, gains: () => without(s.id), name: label.toLowerCase() };
     }),
   ];
+  // фрагмент: уся пісня / виділений цикл / свої межі; темп і тон — як зараз чути
+  const lp = player.loop;
+  let range = lp.on ? "loop" : "all";
+  const changed = Math.abs(player.rate - 1) > 1e-3 || player.semitones !== 0;
+  let withFx = changed;
+  const parseT = (s) => {
+    const m = String(s).trim().replace(",", ".").match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
+    return m ? (+(m[1] || 0)) * 60 + +m[2] : NaN;
+  };
+  const fxText = [Math.abs(player.rate - 1) > 1e-3 ? `${t("темп")} ${Math.round(player.rate * 100)}%` : "",
+    player.semitones ? `${t("тон")} ${player.semitones > 0 ? "+" : ""}${player.semitones}` : ""].filter(Boolean).join(", ");
   openMenu($("#a-export"), (menu) => {
-    menu.innerHTML = `<div class="sub">${esc(t("Формат"))}</div>
+    menu.classList.add("export-menu");
+    menu.innerHTML = `<div class="sub">${esc(t("Що зберегти"))}</div>
+      <div style="padding:2px 8px 6px"><div class="seg" id="ex-range">
+        <button data-r="all">${esc(t("Уся пісня"))}</button>
+        <button data-r="loop" ${lp.on ? "" : `disabled title="${esc(t("Спершу виділіть цикл на хвилі"))}"`}>${esc(t("Цикл"))}</button>
+        <button data-r="custom">${esc(t("Свій фрагмент"))}</button></div>
+        <div class="ex-custom" id="ex-custom" hidden>
+          <label>${esc(t("з"))} <input id="ex-from" class="ex-time" value="${fmtTime(lp.on ? lp.a : player.time())}"></label>
+          <label>${esc(t("до"))} <input id="ex-to" class="ex-time" value="${fmtTime(lp.on ? lp.b : Math.min(p.duration, player.time() + 15))}"></label>
+          <span class="muted">${esc(t("хв:сек"))}</span></div>
+        ${changed ? `<label class="chk ex-fx"><input type="checkbox" id="ex-fx" checked> ${esc(t("Як зараз: {fx}", { fx: fxText }))}</label>` : ""}
+      </div><hr>
+      <div class="sub">${esc(t("Формат"))}</div>
       <div style="padding:2px 8px 8px"><div class="seg">${["mp3", "wav", "flac"].map((f) => `<button data-fmt="${f}" class="${f === fmt ? "on" : ""}">${f.toUpperCase()}</button>`).join("")}</div></div><hr>` +
       items.map((it, i) => typeof it === "string" ? `<div class="sub">${esc(it)}</div>` :
         `<button class="mi" data-i="${i}">${icon("download")}${esc(it.label)}${it.hint ? `<small>${esc(it.hint)}</small>` : ""}</button>`).join("");
+    const syncRange = () => {
+      $$("[data-r]", menu).forEach((x) => x.classList.toggle("on", x.dataset.r === range));
+      $("#ex-custom", menu).hidden = range !== "custom";
+    };
+    $$("[data-r]", menu).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); if (!b.disabled) { range = b.dataset.r; syncRange(); } }));
+    $("#ex-fx", menu)?.addEventListener("change", (e) => (withFx = e.target.checked));
+    syncRange();
     $$("[data-fmt]", menu).forEach((b) => (b.onclick = (e) => {
       e.stopPropagation();
       S.settings.export_format = b.dataset.fmt;
@@ -1011,10 +1121,20 @@ function exportMenu(player, data, lanes) {
     }));
     $$(".mi", menu).forEach((b) => (b.onclick = async () => {
       const it = items[+b.dataset.i];
+      const opts = { rate: withFx ? player.rate : 1, semitones: withFx ? player.semitones : 0 };
+      if (range === "loop") Object.assign(opts, { start: lp.a, end: lp.b });
+      if (range === "custom") {
+        const a = parseT($("#ex-from", menu).value), z = parseT($("#ex-to", menu).value);
+        if (!(a >= 0) || !(z > a + 0.2) || a >= p.duration) {
+          toast(t("Перевірте межі фрагмента"), t("Наприклад: з 0:05 до 0:17"), "err");
+          return;
+        }
+        Object.assign(opts, { start: a, end: Math.min(z, p.duration) });
+      }
       closeMenu();
       const gains = it.gains();
       if (!Object.keys(gains).length) { toast(t("Немає жодної ввімкненої доріжки"), "", "err"); return; }
-      const r = await api("export_mix", data.id, gains, it.name, S.settings.export_format || "mp3").catch((e) => ({ error: e.message }));
+      const r = await api("export_mix", data.id, gains, it.name, S.settings.export_format || "mp3", opts).catch((e) => ({ error: e.message }));
       if (r.error) toast(t("Не вдалося почати експорт"), r.error, "err");
       else toast(t("Зводжу мікс…"), r.name, "", null, 3000);
     }));
