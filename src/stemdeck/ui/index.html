@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>StemDeck</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="logo"><svg viewBox="0 0 24 24" width="20" height="20" fill="#fff"><rect x="3" y="9" width="3" height="6" rx="1.5"/><rect x="8" y="5" width="3" height="14" rx="1.5"/><rect x="13" y="7" width="3" height="10" rx="1.5"/><rect x="18" y="10" width="3" height="4" rx="1.5"/></svg></div>
+      <div>StemDeck<small>розбір треку на інструменти</small></div>
+    </div>
+    <button class="btn primary wide" id="btn-add" data-icon="plus">Додати трек</button>
+
+    <div id="queue-box" hidden>
+      <div class="section-title">Обробка <button id="btn-clear-queue" hidden>Очистити</button></div>
+      <div class="list" id="queue"></div>
+    </div>
+
+    <div class="section-title">Бібліотека <span id="lib-count"></span></div>
+    <div class="search"><span data-icon="search"></span><input id="search" placeholder="Пошук пісні…" spellcheck="false"></div>
+    <div class="list" id="library"></div>
+
+    <div class="sidebar-foot">
+      <div class="chip-gpu" id="gpu-chip"><i class="led"></i><span>…</span></div>
+      <button class="btn ghost icon-btn" id="btn-settings" title="Налаштування" data-icon="settings"></button>
+    </div>
+  </aside>
+
+  <main id="main"></main>
+</div>
+
+<div id="drop-overlay" hidden><div>Відпустіть, щоб додати<small>mp3, wav, flac, m4a, ogg, opus, wma, aiff, відео…</small></div></div>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+
+<script src="icons.js"></script>
+<script src="mixer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

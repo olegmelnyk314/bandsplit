@@ -1,0 +1,111 @@
+"""Тести хост-частини (лише стандартна бібліотека): сервер з Range, бібліотека, налаштування."""
+import json
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from stemdeck import library  # noqa: E402
+from stemdeck.server import MEDIA_SLICE, MediaServer  # noqa: E402
+from stemdeck.settings import Settings  # noqa: E402
+
+
+class ServerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        (root / "ui").mkdir()
+        (root / "ui" / "index.html").write_text("<p>hi</p>", encoding="utf-8")
+        (root / "lib" / "Song").mkdir(parents=True)
+        cls.data = bytes(range(256)) * (MEDIA_SLICE // 256 + 100)
+        (root / "lib" / "Song" / "a.wav").write_bytes(cls.data)
+        (root / "secret.txt").write_text("no", encoding="utf-8")
+        cls.server = MediaServer(root / "ui", lambda: root / "lib")
+        cls.server.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.stop()
+        cls.tmp.cleanup()
+
+    def get(self, path, headers=None):
+        req = urllib.request.Request(self.server.base + path, headers=headers or {})
+        return urllib.request.urlopen(req, timeout=5)
+
+    def test_ui(self):
+        self.assertEqual(self.get("/ui/index.html").read(), b"<p>hi</p>")
+
+    def test_range_is_sliced(self):
+        r = self.get("/lib/Song/a.wav", {"Range": "bytes=0-"})
+        self.assertEqual(r.status, 206)
+        body = r.read()
+        self.assertEqual(len(body), MEDIA_SLICE)
+        self.assertEqual(body, self.data[:MEDIA_SLICE])
+        self.assertEqual(r.headers["Content-Range"], f"bytes 0-{MEDIA_SLICE - 1}/{len(self.data)}")
+
+    def test_range_middle(self):
+        r = self.get("/lib/Song/a.wav", {"Range": "bytes=100-199"})
+        self.assertEqual(r.read(), self.data[100:200])
+
+    def test_traversal_blocked(self):
+        for path in ("/lib/../secret.txt", "/lib/Song/../../secret.txt", "/ui/../secret.txt", "/ui/%2e%2e/secret.txt"):
+            with self.assertRaises(urllib.error.HTTPError, msg=path):
+                self.get(path)
+
+    def test_bad_token(self):
+        url = self.server.base.rsplit("/", 1)[0] + "/wrongtoken/ui/index.html"
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(url, timeout=5)
+
+
+class LibraryTests(unittest.TestCase):
+    def test_song_dir_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bad in ("..", "../x", "a/b", ""):
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    library.song_dir(Path(d), bad)
+
+    def test_new_song_dir_unique_and_safe(self):
+        with tempfile.TemporaryDirectory() as d:
+            lib = Path(d)
+            first = library.new_song_dir(lib, 'A/B:"C"?')
+            self.assertEqual(first.name, "A_B__C__")
+            first.mkdir()
+            self.assertEqual(library.new_song_dir(lib, 'A/B:"C"?').name, "A_B__C__ (2)")
+
+    def test_list_songs_reads_projects(self):
+        with tempfile.TemporaryDirectory() as d:
+            song = Path(d) / "S"
+            song.mkdir()
+            (song / "project.json").write_text(json.dumps({"app": "stemdeck", "title": "S", "stems": [{"id": "bass"}]}), encoding="utf-8")
+            (Path(d) / "junk").mkdir()
+            songs = library.list_songs(Path(d))
+            self.assertEqual([s["id"] for s in songs], ["S"])
+
+
+class SettingsTests(unittest.TestCase):
+    def test_validation_and_persistence(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.json"
+            s = Settings(path)
+            s.update({"model": "nope", "device": "cuda", "features": {"tabs": False, "evil": True}, "x": 1})
+            again = Settings(path)
+            self.assertEqual(again.data["model"], "htdemucs_6s")
+            self.assertEqual(again.data["device"], "cuda")
+            self.assertFalse(again.data["features"]["tabs"])
+            self.assertNotIn("evil", again.data["features"])
+
+    def test_corrupt_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s.json"
+            path.write_text("{oops", encoding="utf-8")
+            self.assertEqual(Settings(path).data["model"], "htdemucs_6s")
+
+
+if __name__ == "__main__":
+    unittest.main()

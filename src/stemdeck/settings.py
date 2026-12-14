@@ -1,0 +1,76 @@
+"""Налаштування користувача (settings.json у папці даних програми)."""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from pathlib import Path
+
+from . import paths
+
+log = logging.getLogger(__name__)
+
+MODELS = ("htdemucs_6s", "htdemucs_ft", "htdemucs")
+DEVICES = ("auto", "cuda", "cpu")
+DEFAULTS = {
+    "library_dir": "",
+    "model": "htdemucs_6s",
+    "device": "auto",
+    "features": {"analysis": True, "drums_midi": True, "melody_midi": True, "tabs": True, "reaper": True},
+    "export_format": "mp3",
+}
+
+
+class Settings:
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or paths.home() / "settings.json"
+        self._lock = threading.Lock()
+        self.data = json.loads(json.dumps(DEFAULTS))
+        try:
+            stored = json.loads(self.path.read_text(encoding="utf-8"))
+            self._merge(stored)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            log.warning("Пошкоджені налаштування, беру типові: %s", exc)
+
+    def _merge(self, incoming: dict) -> None:
+        for key, value in incoming.items():
+            if key not in DEFAULTS:
+                continue
+            if key == "features" and isinstance(value, dict):
+                for fk, fv in value.items():
+                    if fk in DEFAULTS["features"]:
+                        self.data["features"][fk] = bool(fv)
+            elif key == "model" and value in MODELS:
+                self.data[key] = value
+            elif key == "device" and value in DEVICES:
+                self.data[key] = value
+            elif key == "export_format" and value in ("mp3", "wav", "flac"):
+                self.data[key] = value
+            elif key == "library_dir" and isinstance(value, str):
+                self.data[key] = value
+
+    def update(self, incoming: dict) -> dict:
+        with self._lock:
+            self._merge(incoming)
+            try:
+                self.path.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+            except OSError as exc:
+                log.warning("Не вдалося зберегти налаштування: %s", exc)
+            return self.public()
+
+    @property
+    def library(self) -> Path:
+        import os
+
+        override = os.environ.get("STEMDECK_LIBRARY")  # для тестів і портативного режиму
+        if override:
+            lib = Path(override)
+        else:
+            lib = Path(self.data["library_dir"]) if self.data["library_dir"] else paths.default_library()
+        lib.mkdir(parents=True, exist_ok=True)
+        return lib
+
+    def public(self) -> dict:
+        return {**json.loads(json.dumps(self.data)), "library_resolved": str(self.library)}

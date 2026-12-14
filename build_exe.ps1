@@ -1,0 +1,41 @@
+﻿# Збирає dist\StemDeck.exe (один файл, без консолі).
+# Запуск:  powershell -ExecutionPolicy Bypass -File build_exe.ps1
+$ErrorActionPreference = "Stop"
+Set-Location $PSScriptRoot
+
+if (-not (Test-Path ".venv\Scripts\python.exe")) {
+    Write-Host "Створюю .venv ..."
+    py -3.13 -m venv .venv
+    & .venv\Scripts\python.exe -m pip install --upgrade pip
+}
+& .venv\Scripts\python.exe -m pip install -r requirements-dev.txt --quiet
+if ($LASTEXITCODE -ne 0) { throw "Не вдалося встановити залежності збірки" }
+
+if (-not (Test-Path "assets\stemdeck.ico")) { & .venv\Scripts\python.exe tools\make_icon.py }
+
+& .venv\Scripts\python.exe -m unittest discover -s tests -p "test_host.py"
+if ($LASTEXITCODE -ne 0) { throw "Тести не пройшли" }
+
+# код рушія — без __pycache__
+$engineSrc = "build\engine_src"
+if (Test-Path $engineSrc) { Remove-Item $engineSrc -Recurse -Force }
+New-Item -ItemType Directory -Force $engineSrc | Out-Null
+Copy-Item "src\stemdeck_engine\*.py" $engineSrc
+
+$version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import stemdeck; print(stemdeck.__version__)").Trim()
+
+& .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed `
+    --name StemDeck `
+    --icon "$PSScriptRoot\assets\stemdeck.ico" `
+    --paths "$PSScriptRoot\src" `
+    --add-data "$PSScriptRoot\src\stemdeck\ui;stemdeck\ui" `
+    --add-data "$PSScriptRoot\src\stemdeck\runtime_requirements.txt;stemdeck" `
+    --add-data "$PSScriptRoot\build\engine_src;engine\stemdeck_engine" `
+    --exclude-module stemdeck_engine `
+    --exclude-module tkinter `
+    --distpath dist --workpath build --specpath build `
+    tools\entry.py
+if ($LASTEXITCODE -ne 0) { throw "PyInstaller завершився з помилкою" }
+
+$exe = Get-Item "dist\StemDeck.exe"
+Write-Host ("Готово: {0} ({1:N1} МБ), версія {2}" -f $exe.FullName, ($exe.Length / 1MB), $version)

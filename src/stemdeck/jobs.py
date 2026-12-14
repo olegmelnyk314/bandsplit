@@ -1,0 +1,289 @@
+"""Черга обробки: по одній пісні за раз у окремому процесі рушія."""
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import re
+import shutil
+import subprocess
+import threading
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Callable
+
+from . import library, paths, runtime
+from .procutil import kill_tree, no_window
+
+log = logging.getLogger(__name__)
+
+AUDIO_EXTENSIONS = (
+    ".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".aiff", ".aif",
+    ".wv", ".ape", ".mp4", ".mkv", ".webm", ".mov",
+)
+PREFIX = "@@SD "
+_DOWNLOAD = re.compile(r"(\d{1,3})%\|.*?([\d.]+[kMG]?i?B?)/([\d.]+[kMG]?i?B?)")
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+@dataclass
+class Job:
+    id: int
+    input: str
+    title: str
+    options: dict
+    status: str = "queued"  # queued | running | done | error | cancelled
+    stage: str = ""
+    stage_title: str = ""
+    stages: list = field(default_factory=list)
+    stage_index: int = 0
+    pct: float = 0.0
+    overall: float = 0.0
+    eta: int | None = None
+    detail: str = ""
+    error: str = ""
+    song_id: str = ""
+    started: float = 0.0
+    finished: float = 0.0
+
+
+class JobQueue:
+    def __init__(self, library_dir: Callable[[], Path], emit: Callable[[dict], None]) -> None:
+        self.library_dir = library_dir
+        self.emit = emit
+        self.jobs: list[Job] = []
+        self._ids = itertools.count(1)
+        self._lock = threading.Lock()
+        self._wake = threading.Event()
+        self._current: tuple[Job, subprocess.Popen] | None = None
+        self._cancelled: set[int] = set()
+        threading.Thread(target=self._loop, name="job-queue", daemon=True).start()
+
+    # ---------------------------------------------------------------- API ---
+    def add(self, files: list[str], options: dict) -> list[dict]:
+        added = []
+        with self._lock:
+            for f in files:
+                p = Path(f)
+                if not p.is_file():
+                    continue
+                job = Job(next(self._ids), str(p), p.stem, dict(options))
+                if p.suffix.lower() not in AUDIO_EXTENSIONS:
+                    job.status, job.error = "error", f"Формат {p.suffix or '(без розширення)'} не підтримується"
+                self.jobs.append(job)
+                added.append(asdict(job))
+        self._wake.set()
+        self._changed()
+        return added
+
+    def cancel(self, job_id: int) -> None:
+        with self._lock:
+            job = self._find(job_id)
+            if job is None:
+                return
+            if job.status == "queued":
+                job.status = "cancelled"
+            elif job.status == "running":
+                self._cancelled.add(job_id)
+                if self._current and self._current[0].id == job_id:
+                    kill_tree(self._current[1])
+        self._changed()
+
+    def clear_finished(self) -> None:
+        with self._lock:
+            self.jobs = [j for j in self.jobs if j.status in ("queued", "running")]
+        self._changed()
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return [asdict(j) for j in self.jobs]
+
+    def busy(self) -> bool:
+        with self._lock:
+            return any(j.status in ("queued", "running") for j in self.jobs)
+
+    def shutdown(self) -> None:
+        with self._lock:
+            for j in self.jobs:
+                if j.status == "queued":
+                    j.status = "cancelled"
+            cur = self._current
+        if cur:
+            self._cancelled.add(cur[0].id)
+            kill_tree(cur[1])
+
+    # ------------------------------------------------------------- worker ---
+    def _find(self, job_id: int) -> Job | None:
+        return next((j for j in self.jobs if j.id == job_id), None)
+
+    def _changed(self) -> None:
+        self.emit({"type": "queue"})
+
+    def _next(self) -> Job | None:
+        with self._lock:
+            return next((j for j in self.jobs if j.status == "queued"), None)
+
+    def _loop(self) -> None:
+        while True:
+            job = self._next()
+            if job is None:
+                self._wake.wait()
+                self._wake.clear()
+                continue
+            try:
+                self._run(job)
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Збій обробки %s", job.input)
+                job.status, job.error = "error", f"Внутрішня помилка: {exc}"
+            job.finished = time.time()
+            self._changed()
+            if job.status == "done":
+                self.emit({"type": "library"})
+                self.emit({"type": "job_done", "song_id": job.song_id, "title": job.title})
+
+    def _run(self, job: Job) -> None:
+        if runtime.read_stamp() is None:
+            job.status, job.error = "error", "Компоненти не встановлено."
+            return
+        lib = self.library_dir()
+        song_dir = library.new_song_dir(lib, job.title)  # завжди нова папка — її безпечно прибрати при збої
+        jobs_dir = paths.home() / "jobs"
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        job_file = jobs_dir / f"job-{job.id}-{int(time.time())}.json"
+        job_file.write_text(json.dumps({
+            "input": job.input, "song_dir": str(song_dir), "title": job.title,
+            "model": job.options.get("model", "htdemucs_6s"),
+            "device": job.options.get("device", "auto"),
+            "features": job.options.get("features", {}),
+        }, ensure_ascii=False), encoding="utf-8")
+
+        job.status, job.started = "running", time.time()
+        job.detail = "Запуск рушія…"
+        self._changed()
+        log.info("Обробка: %s → %s", job.input, song_dir)
+
+        proc = subprocess.Popen(
+            [str(runtime.env_python()), "-m", "stemdeck_engine", "run", str(job_file)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            env=runtime.engine_env(), **no_window(),
+        )
+        with self._lock:
+            self._current = (job, proc)
+        tail: list[str] = []
+        done = False
+        try:
+            for line in _lines(proc):
+                if line.startswith(PREFIX):
+                    try:
+                        ev = json.loads(line[len(PREFIX):])
+                    except ValueError:
+                        continue
+                    done |= self._apply(job, ev)
+                    continue
+                text = _ANSI.sub("", line).strip()
+                if not text:
+                    continue
+                m = _DOWNLOAD.search(text)
+                if m and "B/s" in text:
+                    job.detail = f"Завантаження моделі: {m.group(1)}% ({m.group(2)} з {m.group(3)})"
+                    self._changed()
+                    continue
+                log.info("engine> %s", text)
+                tail.append(text)
+                del tail[:-30]
+            code = proc.wait()
+        finally:
+            with self._lock:
+                self._current = None
+            job_file.unlink(missing_ok=True)
+
+        if job.id in self._cancelled:
+            job.status = "cancelled"
+            self._cancelled.discard(job.id)
+        elif done and code == 0:
+            job.status, job.song_id, job.overall = "done", song_dir.name, 100.0
+        else:
+            job.status = "error"
+            if not job.error:
+                job.error = _explain(tail) or f"Рушій завершився з кодом {code}"
+        if job.status != "done" and song_dir.exists():
+            shutil.rmtree(song_dir, ignore_errors=True)
+        if job.status == "error":
+            log.error("Помилка: %s\n%s", job.error, "\n".join(tail[-10:]))
+
+    def _apply(self, job: Job, ev: dict) -> bool:
+        kind = ev.get("type")
+        if kind == "stage":
+            job.stage, job.stage_title = ev["stage"], ev["title"]
+            job.stages, job.stage_index = ev.get("stages", []), ev.get("index", 0)
+            job.pct, job.overall, job.eta = 0.0, ev.get("overall", job.overall), None
+            job.detail = ev.get("detail") or ""
+        elif kind == "progress":
+            job.pct = ev.get("pct", job.pct)
+            job.overall = max(job.overall, ev.get("overall", job.overall))
+            job.eta = ev.get("eta")
+            if ev.get("detail"):
+                job.detail = ev["detail"]
+        elif kind == "log":
+            log.info("engine: %s", ev.get("message"))
+            return False
+        elif kind == "error":
+            job.error = ev.get("message", "Невідома помилка")
+            log.error("engine error: %s\n%s", job.error, ev.get("trace", ""))
+        elif kind == "done":
+            self._changed()
+            return True
+        self._changed()
+        return False
+
+
+def _lines(proc: subprocess.Popen):
+    """Рядки виводу; tqdm оновлює рядок через \\r, тож ділимо і по ньому."""
+    buf = b""
+    assert proc.stdout is not None
+    while True:
+        chunk = proc.stdout.read1(65536)
+        if not chunk:
+            break
+        buf += chunk
+        parts = re.split(rb"[\r\n]+", buf)
+        buf = parts.pop()
+        for p in parts:
+            if p:
+                yield p.decode("utf-8", "replace")
+    if buf:
+        yield buf.decode("utf-8", "replace")
+
+
+def _explain(tail: list[str]) -> str:
+    text = "\n".join(tail).lower()
+    if "out of memory" in text:
+        return "Не вистачило пам'яті відеокарти. Спробуйте режим «Процесор» у налаштуваннях."
+    if "urlopen error" in text or "getaddrinfo" in text or "connection" in text:
+        return "Не вдалося завантажити модель — перевірте інтернет."
+    return tail[-1] if tail else ""
+
+
+def run_mix(song_dir: Path, gains: dict[str, float], out: Path) -> str:
+    """Синхронно зводить доріжки (викликати не з UI-потоку). Повертає шлях або кидає помилку."""
+    jobs_dir = paths.home() / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    job_file = jobs_dir / f"mix-{int(time.time() * 1000)}.json"
+    job_file.write_text(json.dumps({"song_dir": str(song_dir), "gains": gains, "out": str(out)}, ensure_ascii=False), encoding="utf-8")
+    try:
+        proc = subprocess.run(
+            [str(runtime.env_python()), "-m", "stemdeck_engine", "mix", str(job_file)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=runtime.engine_env(), timeout=600, **no_window(),
+        )
+    finally:
+        job_file.unlink(missing_ok=True)
+    for line in proc.stdout.splitlines():
+        if line.startswith(PREFIX):
+            ev = json.loads(line[len(PREFIX):])
+            if ev.get("type") == "error":
+                raise RuntimeError(ev.get("message"))
+            if ev.get("type") == "done":
+                return ev["out"]
+    raise RuntimeError("Зведення не вдалося: " + (proc.stdout + proc.stderr).strip()[-300:])

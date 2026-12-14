@@ -1,0 +1,357 @@
+"""Встановлення компонентів рушія при першому запуску.
+
+Схема: завантажуємо uv (один exe від Astral, з перевіркою SHA-256) → uv ставить окремий
+Python 3.12 → створюємо середовище → torch (CUDA-збірка, якщо є NVIDIA, інакше CPU) →
+demucs, librosa, basic-pitch, ffmpeg → перевірка. Системний Python користувача не чіпаємо.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+import urllib.request
+import zipfile
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import paths
+from .procutil import kill_tree, no_window
+
+log = logging.getLogger(__name__)
+
+RUNTIME_VERSION = 1  # збільшити, якщо змінився склад компонентів — програма перевстановить їх
+UV_VERSION = "0.13.15"
+UV_URL = f"https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/uv-x86_64-pc-windows-msvc.zip"
+PYTHON_VERSION = "3.12"
+TORCH_VERSION = "2.7.1"
+TORCH_INDEX = "https://download.pytorch.org/whl/{flavor}"
+BASIC_PITCH = "basic-pitch==0.4.0"
+
+FLAVOR_TITLES = {
+    "cu128": "NVIDIA CUDA 12.8",
+    "cu126": "NVIDIA CUDA 12.6",
+    "cu118": "NVIDIA CUDA 11.8",
+    "cpu": "процесор (CPU)",
+}
+FLAVOR_SIZES = {"cu128": "≈ 3 ГБ", "cu126": "≈ 3 ГБ", "cu118": "≈ 3 ГБ", "cpu": "≈ 0.8 ГБ"}
+
+
+class InstallCancelled(Exception):
+    pass
+
+
+@dataclass
+class GpuInfo:
+    name: str | None
+    driver: str | None
+    flavor: str  # cu128 | cu126 | cu118 | cpu
+
+    @property
+    def title(self) -> str:
+        return FLAVOR_TITLES[self.flavor]
+
+
+def detect_gpu() -> GpuInfo:
+    """Визначає NVIDIA-відеокарту й найновішу CUDA-збірку torch, яку підтримує драйвер."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return GpuInfo(None, None, "cpu")
+    try:
+        out = subprocess.run(
+            [exe, "--query-gpu=name,driver_version", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=15, **no_window(),
+        ).stdout.strip().splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return GpuInfo(None, None, "cpu")
+    if not out:
+        return GpuInfo(None, None, "cpu")
+    name, _, driver = out[0].partition(",")
+    name, driver = name.strip(), driver.strip()
+    try:
+        major = float(driver.split(".")[0] + "." + driver.split(".")[1][:2])
+    except (IndexError, ValueError):
+        return GpuInfo(name, driver, "cpu")
+    # Мінімальні версії драйвера для Windows (див. CUDA Toolkit release notes)
+    if major >= 570.65:
+        flavor = "cu128"
+    elif major >= 528.33:
+        flavor = "cu126"
+    elif major >= 452.39:
+        flavor = "cu118"
+    else:
+        flavor = "cpu"
+    return GpuInfo(name, driver, flavor)
+
+
+# ------------------------------------------------------------------ стан ---
+def env_dir() -> Path:
+    return paths.runtime_dir() / "env"
+
+
+def env_python() -> Path:
+    return env_dir() / "Scripts" / "python.exe"
+
+
+def uv_exe() -> Path:
+    return paths.runtime_dir() / "bin" / "uv.exe"
+
+
+def models_dir() -> Path:
+    p = paths.home() / "models"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def stamp_path() -> Path:
+    return paths.runtime_dir() / "ready.json"
+
+
+def read_stamp() -> dict | None:
+    try:
+        data = json.loads(stamp_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("runtime_version") != RUNTIME_VERSION or not env_python().is_file():
+        return None
+    return data
+
+
+def engine_env() -> dict[str, str]:
+    """Змінні середовища для процесів рушія."""
+    env = os.environ.copy()
+    env.update(
+        PYTHONPATH=str(paths.engine_src_dir()),
+        PYTHONIOENCODING="utf-8",
+        PYTHONUTF8="1",
+        PYTHONUNBUFFERED="1",
+        TORCH_HOME=str(models_dir() / "torch"),
+        NUMBA_CACHE_DIR=str(paths.home() / "cache" / "numba"),
+        TF_CPP_MIN_LOG_LEVEL="3",
+    )
+    env.pop("PYTHONHOME", None)
+    return env
+
+
+def _uv_env() -> dict[str, str]:
+    env = os.environ.copy()
+    rt = paths.runtime_dir()
+    env.update(
+        UV_CACHE_DIR=str(paths.home() / "cache" / "uv"),
+        UV_PYTHON_INSTALL_DIR=str(rt / "python"),
+        UV_PYTHON_PREFERENCE="only-managed",
+        UV_HTTP_TIMEOUT="300",
+        UV_NO_CONFIG="1",
+        NO_COLOR="1",
+    )
+    for var in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "CONDA_PREFIX"):
+        env.pop(var, None)
+    return env
+
+
+# --------------------------------------------------------------- інсталятор ---
+ProgressFn = Callable[[dict], None]
+
+
+class Installer:
+    """Ставить компоненти. Події: {"type": "install", "step", "total", "label", "pct", "line"}."""
+
+    def __init__(self, emit: ProgressFn, force_cpu: bool = False) -> None:
+        self.emit = emit
+        self.force_cpu = force_cpu
+        self._cancel = threading.Event()
+        self._proc: subprocess.Popen | None = None
+        self._check_info: dict = {}
+        self._step, self._total, self._label = 0, 1, ""
+        self.gpu = detect_gpu()
+        if force_cpu:
+            self.gpu.flavor = "cpu"
+
+    def cancel(self) -> None:
+        self._cancel.set()
+        proc = self._proc
+        if proc is not None:
+            kill_tree(proc)
+
+    # -- кроки --
+    def run(self) -> dict:
+        steps: list[tuple[str, Callable[[], None]]] = [
+            ("Завантаження інсталятора пакетів (uv)", self._get_uv),
+            (f"Python {PYTHON_VERSION}", self._install_python),
+            ("Робоче середовище", self._make_env),
+            (f"PyTorch для: {self.gpu.title} ({FLAVOR_SIZES[self.gpu.flavor]}, найдовший крок)", self._install_torch),
+            ("Demucs, librosa, basic-pitch, ffmpeg", self._install_rest),
+            ("Перевірка", self._verify),
+        ]
+        stamp_path().unlink(missing_ok=True)
+        self._total = len(steps)
+        started = time.monotonic()
+        for i, (label, fn) in enumerate(steps):
+            self._check_cancel()
+            self._step = i
+            self._label = label
+            self._send(pct=0)
+            log.info("Встановлення: крок %d/%d — %s", i + 1, len(steps), label)
+            fn()
+        info = {
+            "runtime_version": RUNTIME_VERSION,
+            "flavor": self.gpu.flavor,
+            "gpu": self.gpu.name,
+            "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "seconds": round(time.monotonic() - started),
+            **self._check_info,
+        }
+        stamp_path().write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
+        self._send(pct=100, label="Готово")
+        return info
+
+    def _send(self, pct: float | None = None, line: str | None = None, label: str | None = None) -> None:
+        overall = None if pct is None else (self._step + pct / 100) / self._total * 100
+        self.emit({
+            "type": "install",
+            "step": self._step + 1,
+            "total": self._total,
+            "label": label or self._label,
+            "pct": pct,
+            "overall": overall,
+            "line": line,
+        })
+
+    def _check_cancel(self) -> None:
+        if self._cancel.is_set():
+            raise InstallCancelled()
+
+    def _get_uv(self) -> None:
+        if uv_exe().is_file():
+            return
+        bin_dir = uv_exe().parent
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = bin_dir / "uv.zip"
+        expected = self._download_text(UV_URL + ".sha256").split()[0].lower()
+        self._download(UV_URL, zip_path)
+        digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
+        if digest != expected:
+            zip_path.unlink(missing_ok=True)
+            raise RuntimeError("Контрольна сума uv не збігається — завантаження пошкоджене, спробуйте ще раз.")
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.namelist():
+                if member.lower().endswith("uv.exe"):
+                    with zf.open(member) as src, open(uv_exe(), "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+        zip_path.unlink(missing_ok=True)
+        if not uv_exe().is_file():
+            raise RuntimeError("У архіві uv не знайдено uv.exe")
+
+    def _install_python(self) -> None:
+        self._uv(["python", "install", PYTHON_VERSION])
+
+    def _make_env(self) -> None:
+        if env_python().is_file():
+            return
+        self._uv(["venv", str(env_dir()), "--python", PYTHON_VERSION, "--seed"])
+
+    def _install_torch(self) -> None:
+        index = TORCH_INDEX.format(flavor=self.gpu.flavor)
+        self._uv([
+            "pip", "install", "--python", str(env_python()),
+            f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}",
+            "--index-url", index,
+        ])
+
+    def _install_rest(self) -> None:
+        self._uv([
+            "pip", "install", "--python", str(env_python()),
+            "-r", str(paths.runtime_requirements()),
+            # torch уже стоїть потрібної збірки — не дати резолверу замінити її на CPU-версію з PyPI
+            f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}",
+            "--extra-index-url", TORCH_INDEX.format(flavor=self.gpu.flavor),
+            "--index-strategy", "unsafe-best-match",
+        ])
+        self._check_cancel()
+        self._uv(["pip", "install", "--python", str(env_python()), "--no-deps", BASIC_PITCH])
+
+    def _verify(self) -> None:
+        proc = subprocess.run(
+            [str(env_python()), "-m", "stemdeck_engine", "check"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=engine_env(), timeout=300, **no_window(),
+        )
+        if proc.returncode != 0:
+            tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
+            raise RuntimeError(f"Перевірка компонентів не пройшла:\n{tail}")
+        self._check_info = json.loads(proc.stdout.strip().splitlines()[-1])
+        if self.gpu.flavor != "cpu" and not self._check_info.get("cuda"):
+            self._send(line="Увага: CUDA недоступна, поділ працюватиме на процесорі.")
+
+    # -- допоміжне --
+    def _uv(self, args: list[str]) -> None:
+        cmd = [str(uv_exe()), *args]
+        log.info("uv: %s", subprocess.list2cmdline(cmd))
+        self._proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+            env=_uv_env(), **no_window(),
+        )
+        tail: list[str] = []
+        try:
+            assert self._proc.stdout is not None
+            for raw in self._proc.stdout:
+                line = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw.decode("utf-8", "replace")).strip()
+                if not line:
+                    continue
+                log.info("uv> %s", line)
+                tail.append(line)
+                del tail[:-20]
+                self._send(line=line)
+            code = self._proc.wait()
+        finally:
+            self._proc = None
+        self._check_cancel()
+        if code != 0:
+            raise RuntimeError("Помилка встановлення:\n" + "\n".join(tail[-8:]))
+
+    def _download_text(self, url: str) -> str:
+        req = urllib.request.Request(url, headers={"User-Agent": "StemDeck-installer"})
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            return resp.read().decode("utf-8", "replace")
+
+    def _download(self, url: str, dest: Path) -> None:
+        req = urllib.request.Request(url, headers={"User-Agent": "StemDeck-installer"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                self._check_cancel()
+                chunk = resp.read(256 * 1024)
+                if not chunk:
+                    break
+                out.write(chunk)
+                done += len(chunk)
+                if total:
+                    self._send(pct=done / total * 100)
+
+
+def status() -> dict:
+    stamp = read_stamp()
+    gpu = detect_gpu()
+    return {
+        "ready": stamp is not None,
+        "info": stamp,
+        "gpu": asdict(gpu) | {"title": gpu.title, "size": FLAVOR_SIZES[gpu.flavor]},
+        "home": str(paths.home()),
+    }
+
+
+def remove_runtime() -> None:
+    """Видаляє встановлені компоненти (моделі й бібліотеку пісень не чіпає)."""
+    rt = paths.runtime_dir()
+    if rt.is_dir():
+        shutil.rmtree(rt)
+    cache = paths.home() / "cache"
+    if cache.is_dir():
+        shutil.rmtree(cache, ignore_errors=True)

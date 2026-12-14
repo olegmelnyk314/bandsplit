@@ -1,0 +1,246 @@
+"""Повна обробка пісні: декодування → поділ → аналіз → ноти → таби → REAPER → project.json."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+
+from . import analysis, audio, separate
+from .notes import GM_PROGRAMS, Note, write_midi
+from .protocol import emit, log
+
+SCHEMA = 1
+
+STEM_TITLES = {
+    "vocals": "Вокал", "guitar": "Гітара", "bass": "Бас", "piano": "Клавішні",
+    "drums": "Ударні", "other": "Інше", "click": "Метроном", "original": "Оригінал",
+}
+STEM_COLORS = {
+    "vocals": "#ff5c8a", "guitar": "#ff8a3d", "bass": "#3dd6a3", "piano": "#b48cff",
+    "drums": "#ffc531", "other": "#5aa9ff", "click": "#9aa3b5", "original": "#e6e8ef",
+}
+MELODIC = ("bass", "guitar", "piano", "vocals")
+
+# Вага кожного етапу в загальному прогресі (приблизно пропорційно часу на GPU)
+WEIGHTS = {
+    "decode": 3, "separate": 55, "save": 6, "analysis": 8,
+    "drums_midi": 4, "melody_midi": 18, "tabs": 1, "reaper": 1, "finish": 1,
+}
+TITLES = {
+    "decode": "Читання файлу", "separate": "Поділ на інструменти", "save": "Збереження доріжок",
+    "analysis": "Темп і тональність", "drums_midi": "Ноти ударних", "melody_midi": "Ноти мелодій",
+    "tabs": "Таби", "reaper": "Проєкт REAPER", "finish": "Завершення",
+}
+
+
+class Progress:
+    def __init__(self, stages: list[str]) -> None:
+        self.stages = stages
+        total = sum(WEIGHTS[s] for s in stages)
+        self.offsets, acc = {}, 0.0
+        for s in stages:
+            self.offsets[s] = acc / total * 100
+            acc += WEIGHTS[s]
+        self.total = total
+        self.current: str | None = None
+        self.started: dict[str, float] = {}
+        self.timings: dict[str, float] = {}
+        self._last_emit = 0.0
+
+    def start(self, stage: str, detail: str = "") -> None:
+        if self.current:
+            self.timings[self.current] = round(time.monotonic() - self.started[self.current], 2)
+        self.current = stage
+        self.started[stage] = time.monotonic()
+        emit("stage", stage=stage, title=TITLES[stage], index=self.stages.index(stage), stages=self.stages,
+             detail=detail, overall=round(self.offsets[stage], 2))
+
+    def update(self, pct: float, detail: str | None = None, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self._last_emit < 0.2:
+            return
+        self._last_emit = now
+        stage = self.current
+        overall = self.offsets[stage] + WEIGHTS[stage] / self.total * 100 * pct / 100
+        elapsed = now - self.started[stage]
+        eta = elapsed / pct * (100 - pct) if pct > 3 else None
+        emit("progress", stage=stage, pct=round(pct, 1), overall=round(overall, 2),
+             eta=None if eta is None else round(eta), detail=detail)
+
+    def finish(self) -> None:
+        if self.current:
+            self.timings[self.current] = round(time.monotonic() - self.started[self.current], 2)
+
+
+def run_job(job: dict) -> None:
+    src = Path(job["input"])
+    song_dir = Path(job["song_dir"])
+    feats = job.get("features", {})
+    model_name = job.get("model", "htdemucs_6s")
+
+    stages = ["decode", "separate", "save"]
+    if feats.get("analysis", True):
+        stages.append("analysis")
+    if feats.get("drums_midi", True):
+        stages.append("drums_midi")
+    if feats.get("melody_midi", True):
+        stages.append("melody_midi")
+        if feats.get("tabs", True):
+            stages.append("tabs")
+    if feats.get("reaper", True):
+        stages.append("reaper")
+    stages.append("finish")
+    device = separate.pick_device(job.get("device", "auto"))
+    if device == "cuda":
+        WEIGHTS.update(separate=25, save=7, analysis=15, melody_midi=35)
+    prog = Progress(stages)
+
+    # 1. Декодування
+    prog.start("decode", src.name)
+    mix = audio.decode(src)
+    sr = audio.SAMPLE_RATE
+    duration = mix.shape[1] / sr
+    song_dir.mkdir(parents=True, exist_ok=True)
+    log(f"Тривалість: {duration:.1f} с")
+
+    # 2. Поділ
+    prog.start("separate", "GPU" if device == "cuda" else "процесор")
+    stems = separate.separate(
+        mix, model_name, device,
+        on_progress=lambda p: prog.update(p),
+        on_status=lambda s: emit("progress", stage="separate", pct=0, overall=prog.offsets["separate"], detail=s),
+        shifts=int(job.get("shifts", 1)),
+    )
+
+    # 3. Збереження
+    prog.start("save")
+    peaks: dict[str, list[float]] = {}
+    stem_entries = []
+    for i, (name, data) in enumerate(stems.items()):
+        rel = f"stems/{name}.wav"
+        audio.write_wav(song_dir / rel, data, sr)
+        peaks[name] = audio.peaks(data)
+        stem_entries.append({
+            "id": name, "title": STEM_TITLES.get(name, name), "color": STEM_COLORS.get(name, "#cccccc"),
+            "file": rel, "level": round(_rms(data), 5),
+        })
+        prog.update((i + 1) / (len(stems) + 1) * 100)
+    audio.write_wav(song_dir / "original.flac", mix, sr)  # для порівняння «оригінал / розбір»
+    peaks["original"] = audio.peaks(mix)
+
+    project: dict = {
+        "app": "stemdeck", "schema": SCHEMA, "title": job.get("title") or src.stem,
+        "source_name": src.name, "created": time.strftime("%Y-%m-%d %H:%M"),
+        "model": model_name, "device": device, "duration": round(duration, 3), "sample_rate": sr,
+        "original": "original.flac", "stems": stem_entries, "click": None,
+        "bpm": None, "beats": [], "key": None, "midi": [], "tabs": [], "reaper": None,
+    }
+
+    # 4. Аналіз
+    bpm, beats = 0.0, []
+    if "analysis" in stages:
+        prog.start("analysis")
+        rhythm_src = stems.get("drums")
+        if rhythm_src is None or float(np.abs(rhythm_src).max()) < 0.02:
+            rhythm_src = mix
+        bpm, beats = analysis.tempo_and_beats(analysis.to_mono(rhythm_src, sr))
+        prog.update(50, force=True)
+        harmonic = sum(v for k, v in stems.items() if k not in ("drums",))
+        project["key"] = analysis.estimate_key(analysis.to_mono(harmonic, sr))
+        project["bpm"], project["beats"] = bpm, beats
+        if beats:
+            click = analysis.click_track(beats, mix.shape[1], sr, bpm)
+            audio.write_wav(song_dir / "click.flac", click, sr)  # FLAC: тиша стискається майже в нуль
+            peaks["click"] = audio.peaks(click)
+            project["click"] = "click.flac"
+        log(f"Темп ≈ {bpm} BPM, тональність: {(project['key'] or {}).get('key_name')}")
+
+    midi_notes: dict[str, list[Note]] = {}
+
+    # 5. Ноти ударних
+    if "drums_midi" in stages and "drums" in stems:
+        prog.start("drums_midi")
+        from . import drums
+
+        notes = drums.transcribe(stems["drums"], sr)
+        if notes:
+            midi_notes["drums"] = notes
+            write_midi(song_dir / "midi/drums.mid", notes, bpm, "Drums", is_drum=True)
+            project["midi"].append({"stem": "drums", "file": "midi/drums.mid", "notes": len(notes)})
+
+    # 6. Ноти мелодійних партій
+    if "melody_midi" in stages:
+        prog.start("melody_midi")
+        from . import melody
+
+        loud = max(_rms(v) for v in stems.values())
+        # Майже тихі доріжки (наприклад, клавішні в пісні без клавіш) дають лише «ноти» з просочування
+        targets = [s for s in MELODIC if s in stems and _rms(stems[s]) > max(0.004, loud * 0.2)]
+        skipped = [STEM_TITLES[s] for s in MELODIC if s in stems and s not in targets]
+        if skipped:
+            log("Без нот (доріжка майже тиха): " + ", ".join(skipped))
+        for i, name in enumerate(targets):
+            prog.update(i / max(1, len(targets)) * 100, detail=STEM_TITLES[name], force=True)
+            notes = melody.transcribe(name, song_dir / f"stems/{name}.wav")
+            if not notes:
+                continue
+            midi_notes[name] = notes
+            rel = f"midi/{name}.mid"
+            write_midi(song_dir / rel, notes, bpm, name.capitalize(), program=GM_PROGRAMS.get(name, 0))
+            project["midi"].append({"stem": name, "file": rel, "notes": len(notes)})
+        prog.update(100, force=True)
+
+    # 7. Таби
+    if "tabs" in stages:
+        prog.start("tabs")
+        from . import tabs
+
+        beat0 = beats[0] if beats else 0.0
+        tab_bpm = bpm or 120.0
+        for name, tuning, mono in (("bass", tabs.BASS_STANDARD, True), ("guitar", tabs.GUITAR_STANDARD, False)):
+            if name not in midi_notes:
+                continue
+            text = tabs.render(midi_notes[name], tab_bpm, beat0, tuning, f"{project['title']} — {STEM_TITLES[name]}", mono)
+            rel = f"tabs/{name}.txt"
+            (song_dir / "tabs").mkdir(exist_ok=True)
+            (song_dir / rel).write_text(text, encoding="utf-8-sig")
+            project["tabs"].append({"stem": name, "file": rel})
+
+    # 8. REAPER
+    if "reaper" in stages:
+        prog.start("reaper")
+        from . import reaper
+
+        audio_tracks = [reaper.AudioTrack(e["title"], e["file"].replace("/", "\\"), e["color"]) for e in stem_entries]
+        if project["click"]:
+            audio_tracks.append(reaper.AudioTrack("Метроном", "click.flac", STEM_COLORS["click"], muted=True))
+        audio_tracks.append(reaper.AudioTrack("Оригінал", "original.flac", STEM_COLORS["original"], muted=True))
+        midi_tracks = [
+            reaper.MidiTrack(f"{STEM_TITLES[k]} (MIDI)", v, STEM_COLORS[k], is_drum=(k == "drums"))
+            for k, v in midi_notes.items()
+        ]
+        rpp_name = _safe_name(project["title"]) + ".rpp"
+        (song_dir / rpp_name).write_text(
+            reaper.build_project(project["title"], bpm, duration, audio_tracks, midi_tracks), encoding="utf-8"
+        )
+        project["reaper"] = rpp_name
+
+    # 9. Завершення
+    prog.start("finish")
+    prog.finish()
+    project["timings"] = prog.timings
+    (song_dir / "peaks.json").write_text(json.dumps(peaks), encoding="utf-8")
+    (song_dir / "project.json").write_text(json.dumps(project, ensure_ascii=False, indent=1), encoding="utf-8")
+    emit("done", song_dir=str(song_dir), timings=prog.timings)
+
+
+def _rms(data: np.ndarray) -> float:
+    return float(np.sqrt(np.mean(data ** 2)))
+
+
+def _safe_name(name: str) -> str:
+    bad = '<>:"/\\|?*'
+    cleaned = "".join("_" if c in bad or ord(c) < 32 else c for c in name).strip(" .")
+    return cleaned[:80] or "project"

@@ -1,0 +1,67 @@
+"""Командний рядок рушія. Запускається хостом у середовищі з torch:
+
+    python -m stemdeck_engine check                 → JSON з версіями та наявністю GPU
+    python -m stemdeck_engine run  <job.json>       → повна обробка пісні, події у stdout
+    python -m stemdeck_engine mix  <mix.json>       → зведення вибраних стемів у файл
+"""
+from __future__ import annotations
+
+import json
+import sys
+import traceback
+
+from .protocol import emit
+
+
+def _check() -> int:
+    import importlib.metadata as md
+
+    info: dict = {"python": sys.version.split()[0]}
+    import torch
+
+    info["torch"] = torch.__version__
+    info["cuda"] = bool(torch.cuda.is_available())
+    info["gpu_name"] = torch.cuda.get_device_name(0) if info["cuda"] else None
+    for pkg in ("demucs", "librosa", "basic-pitch", "soundfile", "imageio-ffmpeg"):
+        info[pkg] = md.version(pkg)
+    import imageio_ffmpeg
+
+    info["ffmpeg"] = imageio_ffmpeg.get_ffmpeg_exe()
+    import basic_pitch.inference  # noqa: F401 — перевіряємо, що модель нот імпортується
+    import demucs.pretrained  # noqa: F401
+
+    print(json.dumps(info))
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd, *rest = argv
+    try:
+        if cmd == "check":
+            return _check()
+        if cmd == "run":
+            from .pipeline import run_job
+
+            job = json.loads(open(rest[0], encoding="utf-8").read())
+            run_job(job)
+            return 0
+        if cmd == "mix":
+            from .mixdown import run_mix
+
+            job = json.loads(open(rest[0], encoding="utf-8").read())
+            run_mix(job)
+            return 0
+    except KeyboardInterrupt:
+        return 130
+    except Exception as exc:  # noqa: BLE001 — віддати хосту зрозумілу помилку
+        emit("error", message=str(exc) or exc.__class__.__name__, trace=traceback.format_exc())
+        return 1
+    print(f"Невідома команда: {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
