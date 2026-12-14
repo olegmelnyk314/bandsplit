@@ -18,8 +18,8 @@ const STEMS = {
 const stemTitle = (id, fallback) => (STEMS[id] ? t(STEMS[id].title) : fallback || id);
 const MODELS = {
   htdemucs_6s: { title: N_("Усі інструменти — автоматично"), desc: N_("Сам знаходить, що звучить у пісні: вокал, гітара, бас, клавішні, ударні, інше. Яких немає — не показує"), stems: ["vocals", "guitar", "bass", "piano", "drums", "other"], badge: N_("рекомендовано") },
-  htdemucs_ft: { title: N_("Вокал, бас, ударні — максимальна якість"), desc: N_("Гітара й клавішні разом у «Інше». Найчистіший поділ, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
-  htdemucs: { title: N_("Вокал, бас, ударні — швидко"), desc: N_("Гітара й клавішні разом у «Інше». Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs_ft: { title: N_("Вокал, бас, ударні — максимальна якість"), desc: N_("Ця модель знає лише 4 доріжки: все інше (гітари, клавішні, духові…) — разом в «Інше». Зате вокал, бас і ударні найчистіші, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs: { title: N_("Вокал, бас, ударні — швидко"), desc: N_("Ця модель знає лише 4 доріжки: все інше (гітари, клавішні, духові…) — разом в «Інше». Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
 };
 const FEATURES = [
   ["analysis", N_("Темп, тональність і метроном"), N_("BPM, тональність, клік точно в такт пісні")],
@@ -164,16 +164,25 @@ function renderSidebar() {
 
   // Бібліотека
   const term = S.search.trim().toLowerCase();
-  const songs = S.library.filter((s) => !term || s.title.toLowerCase().includes(term));
+  const sort = LIB_SORTS[localStorage.getItem("bs.sort")] ? localStorage.getItem("bs.sort") : "new";
+  const songs = S.library.filter((s) => !term || s.title.toLowerCase().includes(term)).sort(LIB_SORTS[sort].fn);
+  $("#lib-sort").textContent = t(LIB_SORTS[sort].short) + " ▾";
   $("#lib-count").textContent = S.library.length ? S.library.length : "";
   const libHtml = songs.length
     ? songs.map((s) => `<button class="item ${S.view === "song" && S.songId === s.id ? "active" : ""}" data-song="${esc(s.id)}">
         <div class="t">${esc(s.title)}</div>
+        <span class="item-more" data-more="${esc(s.id)}" title="${esc(t("Дії з піснею (або правий клік)"))}">⋯</span>
         <div class="m"><span class="dots">${s.stems.map((id) => `<i style="background:${STEMS[id]?.color || "#888"}"></i>`).join("")}</span>
         ${[fmtDur(s.duration), s.bpm ? `${Math.round(s.bpm)} BPM` : "", s.key || ""].filter(Boolean).join(" · ")}</div>
       </button>`).join("")
     : `<div class="empty-note">${S.library.length ? t("Нічого не знайдено") : t("Тут з'являться розібрані пісні")}</div>`;
-  if (setHtml($("#library"), libHtml)) $$("#library [data-song]").forEach((el) => (el.onclick = () => openSong(el.dataset.song)));
+  if (setHtml($("#library"), libHtml)) $$("#library [data-song]").forEach((el) => {
+    el.onclick = (e) => {
+      if (e.target.closest(".item-more")) { e.stopPropagation(); const r = e.target.getBoundingClientRect(); songMenu(el.dataset.song, r.right, r.bottom); return; }
+      openSong(el.dataset.song);
+    };
+    el.oncontextmenu = (e) => { e.preventDefault(); songMenu(el.dataset.song, e.clientX, e.clientY); };
+  });
 
   // GPU
   const info = S.runtime?.info;
@@ -256,7 +265,12 @@ function renderMain() {
   else if (S.view === "home") html = viewHome();
   else if (S.view === "job") html = viewJob();
   else return; // мікшер будується окремо (renderSong)
+  // перемальовування (наприклад, після перемикача) не повинне кидати прокрутку на самий верх
+  const scroller = main.querySelector(".view");
+  const keep = scroller && scroller.dataset.v === S.view ? scroller.scrollTop : 0;
   if (!setHtml(main, html)) return;
+  const nv = main.querySelector(".view");
+  if (nv) { nv.dataset.v = S.view; if (keep) nv.scrollTop = keep; }
   hydrateIcons(main);
   bindMain();
 }
@@ -1141,21 +1155,84 @@ function exportMenu(player, data, lanes) {
   });
 }
 
+const LIB_SORTS = {
+  new: { label: N_("Спочатку нові"), short: N_("нові"), fn: (a, b) => (b.created || "").localeCompare(a.created || "") },
+  old: { label: N_("Спочатку старі"), short: N_("старі"), fn: (a, b) => (a.created || "").localeCompare(b.created || "") },
+  name: { label: N_("За назвою"), short: N_("А–Я"), fn: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base", numeric: true }) },
+  bpm: { label: N_("За темпом"), short: "BPM", fn: (a, b) => (a.bpm || 0) - (b.bpm || 0) },
+  dur: { label: N_("За тривалістю"), short: N_("довжина"), fn: (a, b) => (a.duration || 0) - (b.duration || 0) },
+};
+
+/** Меню в довільній точці екрана (правий клік по пісні в бібліотеці). */
+function floatMenu(x, y, build) {
+  closeMenu();
+  const menu = document.createElement("div");
+  menu.className = "menu float";
+  build(menu);
+  document.body.appendChild(menu);
+  S.menu = menu;
+  menu.addEventListener("mousedown", (e) => e.stopPropagation());
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px";
+  menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+}
+
+function songMenu(id, x, y) {
+  const song = S.library.find((s) => s.id === id);
+  if (!song) return;
+  floatMenu(x, y, (menu) => {
+    menu.innerHTML = `<div class="sub">${esc(song.title)}</div>
+      <button class="mi" data-a="open">${icon("play")}${esc(t("Відкрити"))}</button>
+      <button class="mi" data-a="rename">${icon("file")}${esc(t("Перейменувати"))}</button>
+      <button class="mi" data-a="folder">${icon("folder")}${esc(t("Відкрити папку пісні"))}</button><hr>
+      <button class="mi" data-a="delete" style="color:var(--err)">${icon("trash")}${esc(t("Видалити в Кошик"))}</button>`;
+    $('[data-a="open"]', menu).onclick = () => { closeMenu(); openSong(id); };
+    $('[data-a="folder"]', menu).onclick = () => { closeMenu(); api("reveal", id, ""); };
+    $('[data-a="rename"]', menu).onclick = () => { closeMenu(); renameSong(song); };
+    $('[data-a="delete"]', menu).onclick = () => { closeMenu(); deleteSong(id, song.title); };
+  });
+}
+
+function renameSong(song) {
+  const { root, close } = modal({
+    title: t("Перейменувати пісню"),
+    body: `<input class="text-input" id="rn-title" spellcheck="false" maxlength="120" value="${esc(song.title)}">
+      <p class="note">${esc(t("Змінюється лише назва в бібліотеці; файли й папка лишаються на місці."))}</p>`,
+    buttons: [
+      { label: t("Скасувати"), kind: "ghost" },
+      { label: t("Зберегти"), kind: "primary", fn: () => save() },
+    ],
+  });
+  const inp = $("#rn-title", root);
+  const save = async () => {
+    try {
+      S.library = await api("rename_song", song.id, inp.value);
+      if (S.song?.id === song.id) { await openSong(song.id); }
+      renderSidebar();
+    } catch (e) { toast(t("Не вдалося перейменувати"), e.message, "err"); return false; }
+  };
+  inp.onkeydown = async (e) => { if (e.key === "Enter") { if ((await save()) !== false) close(); } };
+  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+}
+
+async function deleteSong(id, title) {
+  if (!(await confirmBox(t("Видалити пісню?"), t("«{title}» разом з усіма доріжками буде переміщено в Кошик Windows (звідти можна відновити).", { title }), t("Видалити"), true))) return;
+  try {
+    const wasOpen = S.view === "song" && S.song?.id === id;
+    if (wasOpen) { S.player?.pause(); S.player?.destroy(); S.player = null; }
+    S.library = await api("delete_song", id);
+    if (wasOpen) setView("home");
+    renderAll();
+    toast(t("Переміщено в Кошик"), title, "ok");
+  } catch (e) { toast(t("Не вдалося видалити"), e.message, "err"); }
+}
+
 function moreMenu(data) {
   openMenu($("#a-more"), (menu) => {
     menu.innerHTML = `<button class="mi" data-a="folder">${icon("folder")}${esc(t("Відкрити папку пісні"))}</button>
       <button class="mi" data-a="delete" style="color:var(--err)">${icon("trash")}${esc(t("Видалити в Кошик"))}</button>`;
     $('[data-a="folder"]', menu).onclick = () => { closeMenu(); api("reveal", data.id, ""); };
-    $('[data-a="delete"]', menu).onclick = async () => {
-      closeMenu();
-      if (!(await confirmBox(t("Видалити пісню?"), t("«{title}» разом з усіма доріжками буде переміщено в Кошик Windows (звідти можна відновити).", { title: data.project.title }), t("Видалити"), true))) return;
-      try {
-        S.library = await api("delete_song", data.id);
-        setView("home");
-        renderAll();
-        toast(t("Переміщено в Кошик"), data.project.title, "ok");
-      } catch (e) { toast(t("Не вдалося видалити"), e.message, "err"); }
-    };
+    $('[data-a="delete"]', menu).onclick = () => { closeMenu(); deleteSong(data.id, data.project.title); };
   });
 }
 
@@ -1398,6 +1475,16 @@ async function start() {
   $("#btn-clear-queue").onclick = async () => { await api("clear_finished"); await refreshQueue(); };
   $("#search").oninput = (e) => { S.search = e.target.value; renderSidebar(); };
   document.addEventListener("mousedown", () => closeMenu());
+  $("#lib-sort").onclick = (e) => {
+    e.stopPropagation();
+    const r = e.currentTarget.getBoundingClientRect();
+    const cur = localStorage.getItem("bs.sort") || "new";
+    floatMenu(r.left, r.bottom + 6, (menu) => {
+      menu.innerHTML = `<div class="sub">${esc(t("Сортування"))}</div>` + Object.entries(LIB_SORTS).map(([k, v]) =>
+        `<button class="mi ${k === cur ? "on" : ""}" data-sort="${k}">${k === cur ? icon("check") : `<span style="width:16px"></span>`}${esc(t(v.label))}</button>`).join("");
+      $$("[data-sort]", menu).forEach((b) => (b.onclick = () => { localStorage.setItem("bs.sort", b.dataset.sort); closeMenu(); renderSidebar(); }));
+    });
+  };
   document.addEventListener("keydown", (e) => S.songKeys?.(e));
 
   const d = (S.data = await api("init"));

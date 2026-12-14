@@ -159,7 +159,7 @@ def list_songs(library: Path) -> list[dict]:
             "key": (p["key"] or {}).get("key"),
             "duration": p.get("duration"),
             "created": p.get("created", ""),
-            "stems": [s["id"] for s in p.get("stems", [])],
+            "stems": [s["id"] for s in p.get("stems", []) if s.get("present") is not False],  # лише ті, що звучать
             "model": p.get("model"),
         })
     songs.sort(key=lambda s: s["created"], reverse=True)

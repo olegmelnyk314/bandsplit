@@ -458,3 +458,15 @@ details.advanced[open] > summary { margin-bottom: 12px; }
 .zoom-bar i { position: absolute; top: 0; bottom: 0; background: var(--accent); opacity: .7; border-radius: 3px; }
 .zoom-bar:hover i { opacity: 1; }
 .playhead[hidden] { display: none; }
+
+/* бібліотека: сортування й дії з піснею */
+.lib-tools { display: flex; align-items: center; gap: 8px; }
+#lib-sort { text-transform: none; letter-spacing: 0; font-weight: 600; font-size: 11px; color: var(--muted); padding: 2px 6px; border-radius: 6px; }
+#lib-sort:hover { background: var(--panel); color: var(--text); }
+.item-more { position: absolute; right: 6px; top: 7px; width: 24px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); font-size: 16px; line-height: 1; opacity: 0; transition: opacity .12s; }
+.item:hover .item-more, .item.active .item-more { opacity: 1; }
+.item-more:hover { background: rgba(255,255,255,.08); color: var(--text); }
+.item .t { padding-right: 26px; }
+.menu.float { position: fixed; right: auto; top: 0; z-index: 60; }
+.text-input { width: 100%; background: var(--panel); border: 1px solid var(--line-2); color: var(--text); border-radius: 9px; padding: 9px 11px; font-size: 14px; }
+.text-input:focus { outline: none; border-color: var(--accent); }

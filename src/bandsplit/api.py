@@ -302,6 +302,16 @@ class Api:
         return target.read_text(encoding="utf-8-sig")
 
     @_result
+    def rename_song(self, song_id: str, title: str) -> list[dict]:
+        """Нова назва пісні в бібліотеці (папка лишається та сама — шляхи в REAPER-проєкті не ламаються)."""
+        title = " ".join(str(title or "").split())[:120]
+        if not title:
+            raise ValueError(tr("Назва не може бути порожньою"))
+        library.update_project(self._settings.library, song_id, {"title": title})
+        self._push({"type": "library"})
+        return library.list_songs(self._settings.library)
+
+    @_result
     def delete_song(self, song_id: str) -> list[dict]:
         d = library.song_dir(self._settings.library, song_id)
         move_to_recycle_bin(d)

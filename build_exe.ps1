@@ -1,5 +1,7 @@
 ﻿# Збирає dist\BandSplit.exe (один файл, без консолі).
-# Запуск:  powershell -ExecutionPolicy Bypass -File build_exe.ps1
+# Запуск:  powershell -ExecutionPolicy Bypass -File build_exe.ps1 [-Dist інша_папка]
+#          (-Dist — якщо dist\BandSplit.exe зараз запущено й файл зайнятий)
+param([string]$Dist = "dist")
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
@@ -36,9 +38,9 @@ $version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src')
     --add-data "$PSScriptRoot\build\engine_src;engine\bandsplit_engine" `
     --exclude-module bandsplit_engine `
     --exclude-module tkinter `
-    --distpath dist --workpath build --specpath build `
+    --distpath $Dist --workpath build --specpath build `
     tools\entry.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller завершився з помилкою" }
 
-$exe = Get-Item "dist\BandSplit.exe"
+$exe = Get-Item "$Dist\BandSplit.exe"
 Write-Host ("Готово: {0} ({1:N1} МБ), версія {2}" -f $exe.FullName, ($exe.Length / 1MB), $version)
