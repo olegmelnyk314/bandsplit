@@ -63,6 +63,20 @@ def logs_dir() -> Path:
     return p
 
 
+def documents_dir() -> Path:
+    """Справжні «Документи» (з OneDrive вони часто не в C:\\Users\\X\\Documents)."""
+    if sys.platform == "win32":
+        import ctypes
+
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x05, None, 0, buf) == 0 and buf.value:  # CSIDL_PERSONAL
+            return Path(buf.value)
+    return Path.home() / "Documents"
+
+
 def default_library() -> Path:
-    docs = Path.home() / "Documents"
+    legacy = Path.home() / "Documents" / APP_NAME  # де бібліотека була у v0.1 — не губимо вже розібрані пісні
+    if legacy.is_dir() and any(legacy.iterdir()):
+        return legacy
+    docs = documents_dir()
     return (docs if docs.is_dir() else Path.home()) / APP_NAME

@@ -4,6 +4,7 @@
     python -m stemdeck --setup    → встановити компоненти в консолі (додатково: --cpu)
     python -m stemdeck --status   → стан компонентів
     python -m stemdeck --serve    → режим розробки: без вікна, інтерфейс у браузері за надрукованою адресою
+    StemDeck.exe --uninstall      → видалення (викликається з «Програми та компоненти»)
 """
 from __future__ import annotations
 
@@ -49,6 +50,9 @@ def _serve() -> int:
 
     logsetup.setup()
     settings = Settings()
+    from . import i18n
+
+    i18n.set_lang(settings.lang)
     server = MediaServer(paths.ui_dir(), lambda: settings.library)
     server.start()
     api = Api(settings, server.base)
@@ -59,6 +63,32 @@ def _serve() -> int:
             time.sleep(3600)
     except KeyboardInterrupt:
         api._shutdown()
+    return 0
+
+
+def _message(text: str, title: str = "StemDeck", ask: bool = False) -> bool:
+    try:
+        import ctypes
+
+        flags = 0x40 | (0x04 if ask else 0x00)  # MB_ICONINFORMATION | MB_YESNO
+        return ctypes.windll.user32.MessageBoxW(None, text, title, flags) in (1, 6)
+    except (AttributeError, OSError):
+        print(text)
+        return not ask
+
+
+def _uninstall() -> int:
+    from . import i18n, logsetup, selfinstall
+    from .i18n import tr
+    from .settings import Settings
+
+    logsetup.setup()
+    settings = Settings()
+    i18n.set_lang(settings.lang)
+    if not _message(tr("Видалити StemDeck і завантажені компоненти?\n\nРозібрані пісні залишаться в папці:\n{path}", path=str(settings.library)), ask=True):
+        return 1
+    selfinstall.uninstall()
+    _message(tr("StemDeck видалено. Дякуємо, що користувались!"))
     return 0
 
 
@@ -73,6 +103,8 @@ def main() -> int:
         return 0
     if "--serve" in args:
         return _serve()
+    if "--uninstall" in args:
+        return _uninstall()
     from .app import main as app_main
 
     app_main()

@@ -6,6 +6,8 @@ from typing import Callable
 
 import numpy as np
 
+from .i18n import tr
+
 STEM_ORDER = ("vocals", "guitar", "bass", "piano", "drums", "other")
 
 MODELS = {
@@ -23,7 +25,7 @@ def pick_device(requested: str) -> str:
     if torch.cuda.is_available():
         return "cuda"
     if requested == "cuda":
-        raise RuntimeError("Відеокарта NVIDIA (CUDA) недоступна — оберіть «Процесор».")
+        raise RuntimeError(tr("Відеокарта NVIDIA (CUDA) недоступна — оберіть «Процесор» у налаштуваннях."))
     return "cpu"
 
 
@@ -34,14 +36,19 @@ def separate(
     on_progress: Callable[[float], None],
     on_status: Callable[[str], None],
     shifts: int = 1,
-) -> dict[str, np.ndarray]:
-    """audio: (2, n) float32 44.1 кГц. Повертає {назва стему: (2, n)}."""
+    cpu_fallback: bool = False,
+) -> tuple[dict[str, np.ndarray], str]:
+    """audio: (2, n) float32 44.1 кГц. Повертає ({назва стему: (2, n)}, пристрій, на якому вийшло).
+
+    cpu_fallback: якщо пам'яті відеокарти не вистачило (слабкі ноутбучні GPU на 2–4 ГБ),
+    тихо доробити на процесорі замість помилки.
+    """
     import torch
     from demucs import apply as demucs_apply
     from demucs.apply import BagOfModels, apply_model
     from demucs.pretrained import get_model
 
-    on_status("Завантаження моделі…")
+    on_status(tr("Завантаження моделі…"))
     model = get_model(model_name)
     model.eval()
     n_models = len(model.models) if isinstance(model, BagOfModels) else 1
@@ -63,15 +70,28 @@ def separate(
     original_tqdm = demucs_apply.tqdm
     demucs_apply.tqdm = types.SimpleNamespace(tqdm=fake_tqdm)
     try:
-        on_status(f"Поділ на {'GPU' if device == 'cuda' else 'процесорі'}…")
+        on_status(tr("Поділ на відеокарті…") if device == "cuda" else tr("Поділ на процесорі…"))
         wav = torch.from_numpy(audio)
         ref = wav.mean(0)
         mean, std = ref.mean(), ref.std() + 1e-8
-        with torch.no_grad():
-            out = apply_model(
-                model, ((wav - mean) / std)[None], device=device, shifts=shifts,
-                split=True, overlap=0.25, progress=True, num_workers=0,
-            )[0]
+        def run(dev: str):
+            state["pass"] = 0
+            with torch.no_grad():
+                return apply_model(
+                    model, ((wav - mean) / std)[None], device=dev, shifts=shifts,
+                    split=True, overlap=0.25, progress=True, num_workers=0,
+                )[0]
+
+        try:
+            out = run(device)
+        except (RuntimeError, MemoryError) as exc:
+            if not (device == "cuda" and cpu_fallback and _is_oom(exc)):
+                raise
+            model.cpu()
+            torch.cuda.empty_cache()
+            device = "cpu"
+            on_status(tr("Пам'яті відеокарти замало — продовжую на процесорі (повільніше)…"))
+            out = run("cpu")
         out = out * std + mean
     finally:
         demucs_apply.tqdm = original_tqdm
@@ -84,4 +104,9 @@ def separate(
     if peak > 0.99:
         scale = 0.99 / peak
         stems = {k: v * scale for k, v in stems.items()}
-    return dict(sorted(stems.items(), key=lambda kv: STEM_ORDER.index(kv[0]) if kv[0] in STEM_ORDER else 99))
+    return dict(sorted(stems.items(), key=lambda kv: STEM_ORDER.index(kv[0]) if kv[0] in STEM_ORDER else 99)), device
+
+
+def _is_oom(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "out of memory" in text or "cublas_status_alloc_failed" in text or exc.__class__.__name__ == "OutOfMemoryError"

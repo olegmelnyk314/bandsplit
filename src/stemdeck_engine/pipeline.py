@@ -9,13 +9,14 @@ import numpy as np
 
 from . import analysis, audio, separate
 from .notes import GM_PROGRAMS, Note, write_midi
+from .i18n import N_, tr
 from .protocol import emit, log
 
 SCHEMA = 1
 
 STEM_TITLES = {
-    "vocals": "Вокал", "guitar": "Гітара", "bass": "Бас", "piano": "Клавішні",
-    "drums": "Ударні", "other": "Інше", "click": "Метроном", "original": "Оригінал",
+    "vocals": N_("Вокал"), "guitar": N_("Гітара"), "bass": N_("Бас"), "piano": N_("Клавішні"),
+    "drums": N_("Ударні"), "other": N_("Інше"), "click": N_("Метроном"), "original": N_("Оригінал"),
 }
 STEM_COLORS = {
     "vocals": "#ff5c8a", "guitar": "#ff8a3d", "bass": "#3dd6a3", "piano": "#b48cff",
@@ -29,9 +30,9 @@ WEIGHTS = {
     "drums_midi": 4, "melody_midi": 18, "tabs": 1, "reaper": 1, "finish": 1,
 }
 TITLES = {
-    "decode": "Читання файлу", "separate": "Поділ на інструменти", "save": "Збереження доріжок",
-    "analysis": "Темп і тональність", "drums_midi": "Ноти ударних", "melody_midi": "Ноти мелодій",
-    "tabs": "Таби", "reaper": "Проєкт REAPER", "finish": "Завершення",
+    "decode": N_("Читання файлу"), "separate": N_("Поділ на інструменти"), "save": N_("Збереження доріжок"),
+    "analysis": N_("Темп і тональність"), "drums_midi": N_("Ноти ударних"), "melody_midi": N_("Ноти мелодій"),
+    "tabs": N_("Таби"), "reaper": N_("Проєкт REAPER"), "finish": N_("Завершення"),
 }
 
 
@@ -54,7 +55,7 @@ class Progress:
             self.timings[self.current] = round(time.monotonic() - self.started[self.current], 2)
         self.current = stage
         self.started[stage] = time.monotonic()
-        emit("stage", stage=stage, title=TITLES[stage], index=self.stages.index(stage), stages=self.stages,
+        emit("stage", stage=stage, title=tr(TITLES[stage]), index=self.stages.index(stage), stages=self.stages,
              detail=detail, overall=round(self.offsets[stage], 2))
 
     def update(self, pct: float, detail: str | None = None, force: bool = False) -> None:
@@ -72,6 +73,10 @@ class Progress:
     def finish(self) -> None:
         if self.current:
             self.timings[self.current] = round(time.monotonic() - self.started[self.current], 2)
+
+
+def _title(stem: str) -> str:
+    return tr(STEM_TITLES.get(stem, stem))
 
 
 def run_job(job: dict) -> None:
@@ -106,12 +111,13 @@ def run_job(job: dict) -> None:
     log(f"Тривалість: {duration:.1f} с")
 
     # 2. Поділ
-    prog.start("separate", "GPU" if device == "cuda" else "процесор")
-    stems = separate.separate(
+    prog.start("separate", tr("Поділ на відеокарті…") if device == "cuda" else tr("Поділ на процесорі…"))
+    stems, device = separate.separate(
         mix, model_name, device,
         on_progress=lambda p: prog.update(p),
         on_status=lambda s: emit("progress", stage="separate", pct=0, overall=prog.offsets["separate"], detail=s),
         shifts=int(job.get("shifts", 1)),
+        cpu_fallback=job.get("device", "auto") == "auto",
     )
 
     # 3. Збереження
@@ -123,7 +129,7 @@ def run_job(job: dict) -> None:
         audio.write_wav(song_dir / rel, data, sr)
         peaks[name] = audio.peaks(data)
         stem_entries.append({
-            "id": name, "title": STEM_TITLES.get(name, name), "color": STEM_COLORS.get(name, "#cccccc"),
+            "id": name, "title": _title(name), "color": STEM_COLORS.get(name, "#cccccc"),
             "file": rel, "level": round(_rms(data), 5),
         })
         prog.update((i + 1) / (len(stems) + 1) * 100)
@@ -178,11 +184,11 @@ def run_job(job: dict) -> None:
         loud = max(_rms(v) for v in stems.values())
         # Майже тихі доріжки (наприклад, клавішні в пісні без клавіш) дають лише «ноти» з просочування
         targets = [s for s in MELODIC if s in stems and _rms(stems[s]) > max(0.004, loud * 0.2)]
-        skipped = [STEM_TITLES[s] for s in MELODIC if s in stems and s not in targets]
+        skipped = [_title(s) for s in MELODIC if s in stems and s not in targets]
         if skipped:
             log("Без нот (доріжка майже тиха): " + ", ".join(skipped))
         for i, name in enumerate(targets):
-            prog.update(i / max(1, len(targets)) * 100, detail=STEM_TITLES[name], force=True)
+            prog.update(i / max(1, len(targets)) * 100, detail=_title(name), force=True)
             notes = melody.transcribe(name, song_dir / f"stems/{name}.wav")
             if not notes:
                 continue
@@ -202,7 +208,7 @@ def run_job(job: dict) -> None:
         for name, tuning, mono in (("bass", tabs.BASS_STANDARD, True), ("guitar", tabs.GUITAR_STANDARD, False)):
             if name not in midi_notes:
                 continue
-            text = tabs.render(midi_notes[name], tab_bpm, beat0, tuning, f"{project['title']} — {STEM_TITLES[name]}", mono)
+            text = tabs.render(midi_notes[name], tab_bpm, beat0, tuning, f"{project['title']} — {_title(name)}", mono)
             rel = f"tabs/{name}.txt"
             (song_dir / "tabs").mkdir(exist_ok=True)
             (song_dir / rel).write_text(text, encoding="utf-8-sig")
@@ -215,10 +221,10 @@ def run_job(job: dict) -> None:
 
         audio_tracks = [reaper.AudioTrack(e["title"], e["file"].replace("/", "\\"), e["color"]) for e in stem_entries]
         if project["click"]:
-            audio_tracks.append(reaper.AudioTrack("Метроном", "click.flac", STEM_COLORS["click"], muted=True))
-        audio_tracks.append(reaper.AudioTrack("Оригінал", "original.flac", STEM_COLORS["original"], muted=True))
+            audio_tracks.append(reaper.AudioTrack(_title("click"), "click.flac", STEM_COLORS["click"], muted=True))
+        audio_tracks.append(reaper.AudioTrack(_title("original"), "original.flac", STEM_COLORS["original"], muted=True))
         midi_tracks = [
-            reaper.MidiTrack(f"{STEM_TITLES[k]} (MIDI)", v, STEM_COLORS[k], is_drum=(k == "drums"))
+            reaper.MidiTrack(f"{_title(k)} (MIDI)", v, STEM_COLORS[k], is_drum=(k == "drums"))
             for k, v in midi_notes.items()
         ]
         rpp_name = _safe_name(project["title"]) + ".rpp"

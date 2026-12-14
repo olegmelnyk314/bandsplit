@@ -63,7 +63,7 @@ def build_project(title: str, bpm: float, length: float, audio: list[AudioTrack]
         f"  TEMPO {bpm:g} 4 4",
         "  SAMPLERATE 44100 0 0",
         "  <NOTES 0 2",
-        f"    |Створено StemDeck: {title}",
+        f"    |StemDeck: {title}",
         "  >",
     ]
 

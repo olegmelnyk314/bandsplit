@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .i18n import N_, tr
 from .notes import Note
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -15,8 +16,8 @@ class Tuning:
     max_fret: int
 
 
-BASS_STANDARD = Tuning("Бас, стандартний стрій (E A D G)", (28, 33, 38, 43), 20)
-GUITAR_STANDARD = Tuning("Гітара, стандартний стрій (E A D G B E)", (40, 45, 50, 55, 59, 64), 22)
+BASS_STANDARD = Tuning(N_("Бас, стандартний стрій (E A D G)"), (28, 33, 38, 43), 20)
+GUITAR_STANDARD = Tuning(N_("Гітара, стандартний стрій (E A D G B E)"), (40, 45, 50, 55, 59, 64), 22)
 
 STEPS_PER_BAR = 16
 BARS_PER_LINE = 4
@@ -105,12 +106,12 @@ def to_grid(notes: list[Note], bpm: float, beat0: float, mono: bool) -> dict[int
 def render(notes: list[Note], bpm: float, beat0: float, tuning: Tuning, title: str, mono: bool) -> str:
     header = [
         f"{title}",
-        f"{tuning.name}. Темп ≈ {bpm:g} BPM, сітка — шістнадцяті, розмір 4/4.",
-        "Автоматична чернетка: перевіряйте на слух і правте під себе.",
+        tr("{tuning}. Темп ≈ {bpm} BPM, сітка — шістнадцяті, розмір 4/4.", tuning=tr(tuning.name), bpm=f"{bpm:g}"),
+        tr("Автоматична чернетка: перевіряйте на слух і правте під себе."),
         "",
     ]
     if not notes or bpm <= 0:
-        return "\n".join(header + ["(нот не знайдено)", ""])
+        return "\n".join(header + [tr("(нот не знайдено)"), ""])
 
     grid = to_grid(notes, bpm, beat0, mono)
     steps = sorted(grid)

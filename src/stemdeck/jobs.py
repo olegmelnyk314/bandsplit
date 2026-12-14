@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import library, paths, runtime
+from .i18n import tr
 from .procutil import kill_tree, no_window
 
 log = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ class JobQueue:
         self._ids = itertools.count(1)
         self._lock = threading.Lock()
         self._wake = threading.Event()
+        self._idle = threading.Event()
+        self._idle.set()
         self._current: tuple[Job, subprocess.Popen] | None = None
         self._cancelled: set[int] = set()
         threading.Thread(target=self._loop, name="job-queue", daemon=True).start()
@@ -70,7 +73,7 @@ class JobQueue:
                     continue
                 job = Job(next(self._ids), str(p), p.stem, dict(options))
                 if p.suffix.lower() not in AUDIO_EXTENSIONS:
-                    job.status, job.error = "error", f"Формат {p.suffix or '(без розширення)'} не підтримується"
+                    job.status, job.error = "error", tr("Формат {ext} не підтримується", ext=p.suffix or tr("(без розширення)"))
                 self.jobs.append(job)
                 added.append(asdict(job))
         self._wake.set()
@@ -112,6 +115,9 @@ class JobQueue:
         if cur:
             self._cancelled.add(cur[0].id)
             kill_tree(cur[1])
+            # дочекатися, поки робочий потік прибере недороблену папку пісні, інакше процес
+            # завершиться раніше й у бібліотеці лишиться «сміття» на сотні МБ
+            self._idle.wait(10)
 
     # ------------------------------------------------------------- worker ---
     def _find(self, job_id: int) -> Job | None:
@@ -131,11 +137,14 @@ class JobQueue:
                 self._wake.wait()
                 self._wake.clear()
                 continue
+            self._idle.clear()
             try:
                 self._run(job)
             except Exception as exc:  # noqa: BLE001
                 log.exception("Збій обробки %s", job.input)
-                job.status, job.error = "error", f"Внутрішня помилка: {exc}"
+                job.status, job.error = "error", tr("Внутрішня помилка: {err}", err=exc)
+            finally:
+                self._idle.set()
             job.finished = time.time()
             self._changed()
             if job.status == "done":
@@ -144,7 +153,7 @@ class JobQueue:
 
     def _run(self, job: Job) -> None:
         if runtime.read_stamp() is None:
-            job.status, job.error = "error", "Компоненти не встановлено."
+            job.status, job.error = "error", tr("Компоненти не встановлено.")
             return
         lib = self.library_dir()
         song_dir = library.new_song_dir(lib, job.title)  # завжди нова папка — її безпечно прибрати при збої
@@ -159,7 +168,7 @@ class JobQueue:
         }, ensure_ascii=False), encoding="utf-8")
 
         job.status, job.started = "running", time.time()
-        job.detail = "Запуск рушія…"
+        job.detail = tr("Запуск…")
         self._changed()
         log.info("Обробка: %s → %s", job.input, song_dir)
 
@@ -186,7 +195,7 @@ class JobQueue:
                     continue
                 m = _DOWNLOAD.search(text)
                 if m and "B/s" in text:
-                    job.detail = f"Завантаження моделі: {m.group(1)}% ({m.group(2)} з {m.group(3)})"
+                    job.detail = tr("Завантаження моделі: {pct}% ({done} з {total})", pct=m.group(1), done=m.group(2), total=m.group(3))
                     self._changed()
                     continue
                 log.info("engine> %s", text)
@@ -206,7 +215,7 @@ class JobQueue:
         else:
             job.status = "error"
             if not job.error:
-                job.error = _explain(tail) or f"Рушій завершився з кодом {code}"
+                job.error = _explain(tail) or tr("Обробка завершилась з помилкою (код {code})", code=code)
         if job.status != "done" and song_dir.exists():
             shutil.rmtree(song_dir, ignore_errors=True)
         if job.status == "error":
@@ -229,7 +238,7 @@ class JobQueue:
             log.info("engine: %s", ev.get("message"))
             return False
         elif kind == "error":
-            job.error = ev.get("message", "Невідома помилка")
+            job.error = _explain([ev.get("message") or ""]) or tr("Невідома помилка")
             log.error("engine error: %s\n%s", job.error, ev.get("trace", ""))
         elif kind == "done":
             self._changed()
@@ -257,11 +266,20 @@ def _lines(proc: subprocess.Popen):
 
 
 def _explain(tail: list[str]) -> str:
+    """Сирі тексти помилок torch/мережі/Windows → зрозуміле людині повідомлення."""
     text = "\n".join(tail).lower()
-    if "out of memory" in text:
-        return "Не вистачило пам'яті відеокарти. Спробуйте режим «Процесор» у налаштуваннях."
-    if "urlopen error" in text or "getaddrinfo" in text or "connection" in text:
-        return "Не вдалося завантажити модель — перевірте інтернет."
+    if "out of memory" in text or "cublas_status_alloc_failed" in text:
+        if "cuda" in text or "gpu" in text or "cublas" in text:
+            return tr("Не вистачило пам'яті відеокарти. Спробуйте режим «Процесор» у налаштуваннях.")
+        return tr("Не вистачило оперативної пам'яті. Закрийте інші програми або оберіть коротший трек.")
+    if ("unable to allocate" in text or "memoryerror" in text):
+        return tr("Не вистачило оперативної пам'яті. Закрийте інші програми або оберіть коротший трек.")
+    if "certificate" in text or "ssl" in text:
+        return tr("Антивірус або мережа блокує завантаження (помилка сертифіката). Тимчасово вимкніть перевірку HTTPS в антивірусі й спробуйте ще раз.")
+    if any(k in text for k in ("urlopen error", "getaddrinfo", "connection", "timed out", "name resolution")):
+        return tr("Не вдалося завантажити модель — перевірте інтернет.")
+    if "no space left" in text or "errno 28" in text:
+        return tr("Закінчилось місце на диску. Звільніть місце й натисніть «Спробувати ще раз».")
     return tail[-1] if tail else ""
 
 
@@ -286,4 +304,4 @@ def run_mix(song_dir: Path, gains: dict[str, float], out: Path) -> str:
                 raise RuntimeError(ev.get("message"))
             if ev.get("type") == "done":
                 return ev["out"]
-    raise RuntimeError("Зведення не вдалося: " + (proc.stdout + proc.stderr).strip()[-300:])
+    raise RuntimeError(tr("Зведення не вдалося:") + " " + (proc.stdout + proc.stderr).strip()[-300:])

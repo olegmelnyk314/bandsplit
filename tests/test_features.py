@@ -1,0 +1,197 @@
+"""Тести v0.2: переклади, оновлення, встановлення програми, звіт про помилку."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+import urllib.parse
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "tools"))
+
+from stemdeck import bugreport, i18n, selfinstall, updater  # noqa: E402
+
+import i18n_keys  # noqa: E402
+
+
+class I18nTests(unittest.TestCase):
+    def test_dictionaries_complete(self):
+        for lang, rep in i18n_keys.check().items():
+            self.assertEqual(rep["missing"], [], f"{lang}: немає перекладу")
+            self.assertEqual(rep["placeholders"], [], f"{lang}: не збігаються {{змінні}}")
+
+    def test_tr_switches_language(self):
+        try:
+            i18n.set_lang("en")
+            self.assertEqual(i18n.tr("Формат {ext} не підтримується", ext=".xyz"), "The .xyz format isn't supported")
+            i18n.set_lang("ru")
+            self.assertEqual(i18n.tr("Бас"), "Бас")
+            self.assertEqual(i18n.tr("Гітара"), "Гитара")
+            self.assertEqual(i18n.tr("рядок без перекладу"), "рядок без перекладу")
+        finally:
+            i18n.set_lang("uk")
+        self.assertEqual(i18n.tr("Гітара"), "Гітара")
+
+    def test_resolve(self):
+        self.assertEqual(i18n.resolve("ru"), "ru")
+        self.assertIn(i18n.resolve("auto"), i18n.LANGS)
+
+
+class UpdaterTests(unittest.TestCase):
+    RELEASE = {
+        "tag_name": "v0.3.1", "html_url": "https://github.com/x/y/releases/tag/v0.3.1", "body": "notes",
+        "draft": False, "prerelease": False,
+        "assets": [
+            {"name": "other.zip", "browser_download_url": "https://x/other.zip", "size": 1},
+            {"name": "StemDeck.exe", "browser_download_url": "https://x/StemDeck.exe", "size": 123, "digest": "sha256:ABCDEF"},
+        ],
+    }
+
+    def test_parse_release(self):
+        info = updater.parse_release(self.RELEASE)
+        self.assertEqual(info["version"], "0.3.1")
+        self.assertEqual(info["url"], "https://x/StemDeck.exe")
+        self.assertEqual(info["sha256"], "abcdef")
+
+    def test_no_exe_or_prerelease(self):
+        self.assertIsNone(updater.parse_release({**self.RELEASE, "assets": []}))
+        self.assertIsNone(updater.parse_release({**self.RELEASE, "prerelease": True}))
+
+    def test_version_compare(self):
+        self.assertTrue(updater.is_newer("0.10.0", "0.9.9"))
+        self.assertTrue(updater.is_newer("v1.0", "0.9"))
+        self.assertFalse(updater.is_newer("0.2.0", "0.2.0"))
+        self.assertFalse(updater.is_newer("0.1.9", "0.2.0"))
+
+
+class SelfInstallTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.env = mock.patch.dict(os.environ, {
+            "STEMDECK_INSTALL_DIR": str(self.root / "Programs" / "StemDeck"),
+            "STEMDECK_SHORTCUT_DIR": str(self.root / "links"),
+            "STEMDECK_REG_KEY": r"Software\StemDeckTest\Uninstall\StemDeck",
+        })
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        try:
+            import winreg
+
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest\Uninstall\StemDeck")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest\Uninstall")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest")
+        except OSError:
+            pass
+        self.tmp.cleanup()
+
+    def test_place_exe_replaces_and_keeps_old(self):
+        src = self.root / "new.exe"
+        src.write_bytes(b"new")
+        dst = selfinstall.installed_exe()
+        dst.parent.mkdir(parents=True)
+        dst.write_bytes(b"old")
+        selfinstall.place_exe(src, dst)
+        self.assertEqual(dst.read_bytes(), b"new")
+        self.assertEqual((dst.parent / "StemDeck.old.exe").read_bytes(), b"old")
+
+    def test_register_and_version(self):
+        exe = selfinstall.installed_exe()
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"x" * 4096)
+        self.assertIsNone(selfinstall.installed_version())
+        selfinstall.register(exe, "9.8.7")
+        self.assertEqual(selfinstall.installed_version(), "9.8.7")
+        self.assertTrue(selfinstall.is_installed())
+
+    def test_shortcut(self):
+        target = self.root / "t.exe"
+        target.write_bytes(b"")
+        lnk = selfinstall.shortcut_paths()["desktop"]
+        selfinstall.create_shortcut(lnk, target, "StemDeck")
+        self.assertTrue(lnk.is_file())
+
+    def test_parse_version(self):
+        self.assertEqual(selfinstall.parse_version("v0.2.0"), (0, 2, 0))
+        self.assertEqual(selfinstall.parse_version(None), (0,))
+
+
+class BugReportTests(unittest.TestCase):
+    def test_sanitize_hides_user(self):
+        home = str(Path.home())
+        text = bugreport.sanitize(f"error in {home}\\Music\\x.mp3, mail me at someone@example.com")
+        self.assertNotIn(home, text)
+        self.assertIn("~", text)
+        self.assertIn("<email>", text)
+        user = os.environ.get("USERNAME")
+        if user and len(user) > 2:
+            self.assertNotIn(user.lower(), text.lower())
+
+    def test_url_limit_and_fields(self):
+        with mock.patch.object(bugreport, "log_tail", return_value="\n".join(f"line {i} " + "x" * 200 for i in range(300))):
+            r = bugreport.build("idea", "Хочу транспонування", "Опис " * 50, True, "", {"gpu": {"name": "GPU"}}, "uk")
+        self.assertLessEqual(len(r["url"]), bugreport.MAX_URL)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(r["url"]).query)
+        self.assertEqual(q["labels"], ["enhancement"])
+        self.assertEqual(q["title"], ["Хочу транспонування"])
+        self.assertIn("StemDeck", q["body"][0])
+        self.assertTrue(r["url"].startswith(f"https://github.com/{selfinstall.REPO}/issues/new?"))
+
+
+class HardeningTests(unittest.TestCase):
+    """Папки пісень пересилають одне одному: project.json — чужі дані."""
+
+    def test_project_json_is_sanitized(self):
+        from stemdeck import library
+
+        bad = {
+            "app": "stemdeck", "title": "<img src=x onerror=alert(1)>", "bpm": "1<script>",
+            "reaper": "..\\..\\evil.bat", "click": "C:\\Windows\\x.exe", "original": "/etc/passwd",
+            "stems": [{"id": "vocals", "file": "stems/v.wav", "color": "red;background:url(x)"},
+                      {"id": "<b>", "file": "x.wav"}, "junk"],
+            "midi": [{"stem": "bass", "file": "../x.mid"}], "key": {"key": "Dm", "tonic": "x", "mode": "<i>"},
+            "beats": [1, "2", None, "x"],
+        }
+        p = library._clean(bad, "fallback")
+        self.assertIsNone(p["bpm"])
+        self.assertIsNone(p["reaper"])
+        self.assertIsNone(p["click"])
+        self.assertIsNone(p["original"])
+        self.assertEqual([s["id"] for s in p["stems"]], ["vocals"])
+        self.assertEqual(p["stems"][0]["color"], "#cccccc")
+        self.assertEqual(p["midi"], [])
+        self.assertEqual(p["key"]["mode"], None)
+        self.assertEqual(p["beats"], [1.0, 2.0])
+
+    def test_open_file_only_known_types(self):
+        from stemdeck import api as api_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            song = Path(tmp) / "song"
+            song.mkdir()
+            (song / "project.json").write_text('{"app": "stemdeck"}', encoding="utf-8")
+            (song / "evil.bat").write_text("echo", encoding="utf-8")
+            settings = mock.Mock(library=Path(tmp))
+            a = api_mod.Api.__new__(api_mod.Api)
+            a._settings = settings
+            with mock.patch.object(api_mod, "open_path") as op:
+                self.assertIn("error", a.open_file("song", "evil.bat"))
+                op.assert_not_called()
+
+    def test_errors_are_explained(self):
+        from stemdeck import jobs
+
+        i18n.set_lang("uk")
+        self.assertIn("відеокарти", jobs._explain(["CUDA out of memory. Tried to allocate 2.00 GiB"]))
+        self.assertIn("сертифіката", jobs._explain(["SSL: CERTIFICATE_VERIFY_FAILED"]))
+        self.assertIn("інтернет", jobs._explain(["<urlopen error [Errno 11001] getaddrinfo failed>"]))
+        self.assertEqual(jobs._explain(["щось своє"]), "щось своє")
+
+
+if __name__ == "__main__":
+    unittest.main()

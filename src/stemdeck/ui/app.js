@@ -1,4 +1,4 @@
-// Інтерфейс StemDeck: бібліотека, черга, встановлення компонентів, мікшер.
+// Інтерфейс StemDeck: вітання/встановлення, бібліотека, черга, мікшер, оновлення, зворотний зв'язок.
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -6,38 +6,39 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const STEMS = {
-  vocals: { title: "Вокал", gen: "вокалу", color: "#ff5c8a" },
-  guitar: { title: "Гітара", gen: "гітари", color: "#ff8a3d" },
-  bass: { title: "Бас", gen: "баса", color: "#3dd6a3" },
-  piano: { title: "Клавішні", gen: "клавішних", color: "#b48cff" },
-  drums: { title: "Ударні", gen: "ударних", color: "#ffc531" },
-  other: { title: "Інше", gen: "іншого", color: "#5aa9ff" },
-  click: { title: "Метроном", color: "#9aa3b5" },
-  original: { title: "Оригінал", color: "#e6e8ef" },
+  vocals: { title: N_("Вокал"), without: N_("Без вокалу"), color: "#ff5c8a" },
+  guitar: { title: N_("Гітара"), without: N_("Без гітари"), color: "#ff8a3d" },
+  bass: { title: N_("Бас"), without: N_("Без баса"), color: "#3dd6a3" },
+  piano: { title: N_("Клавішні"), without: N_("Без клавішних"), color: "#b48cff" },
+  drums: { title: N_("Ударні"), without: N_("Без ударних"), color: "#ffc531" },
+  other: { title: N_("Інше"), without: N_("Без іншого"), color: "#5aa9ff" },
+  click: { title: N_("Метроном"), color: "#9aa3b5" },
+  original: { title: N_("Оригінал"), color: "#e6e8ef" },
 };
+const stemTitle = (id, fallback) => (STEMS[id] ? t(STEMS[id].title) : fallback || id);
 const MODELS = {
-  htdemucs_6s: { title: "6 інструментів", desc: "Вокал, гітара, бас, клавішні, ударні та інше", stems: ["vocals", "guitar", "bass", "piano", "drums", "other"], badge: "рекомендовано" },
-  htdemucs_ft: { title: "4 стеми — максимальна якість", desc: "Вокал, бас, ударні, інше. Найчистіший поділ, але в ~4 рази довше", stems: ["vocals", "bass", "drums", "other"] },
-  htdemucs: { title: "4 стеми — швидко", desc: "Вокал, бас, ударні, інше. Для швидкого чорнового розбору", stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs_6s: { title: N_("6 інструментів"), desc: N_("Вокал, гітара, бас, клавішні, ударні та інше"), stems: ["vocals", "guitar", "bass", "piano", "drums", "other"], badge: N_("рекомендовано") },
+  htdemucs_ft: { title: N_("4 стеми — максимальна якість"), desc: N_("Вокал, бас, ударні, інше. Найчистіший поділ, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs: { title: N_("4 стеми — швидко"), desc: N_("Вокал, бас, ударні, інше. Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
 };
 const FEATURES = [
-  ["analysis", "Темп, тональність і метроном", "BPM, тональність, клік точно в такт пісні"],
-  ["drums_midi", "Ноти ударних (MIDI)", "Бочка, малий, хет — для DAW, MuseScore, Guitar Pro"],
-  ["melody_midi", "Ноти мелодій (MIDI)", "Бас, гітара, клавішні, вокал"],
-  ["tabs", "Таби баса й гітари", "Текстова табулатура (потрібні ноти мелодій)"],
-  ["reaper", "Проєкт REAPER", "Усі доріжки й MIDI вже розкладені по треках"],
+  ["analysis", N_("Темп, тональність і метроном"), N_("BPM, тональність, клік точно в такт пісні")],
+  ["drums_midi", N_("Ноти ударних (MIDI)"), N_("Бочка, малий, хет — для DAW, MuseScore, Guitar Pro")],
+  ["melody_midi", N_("Ноти мелодій (MIDI)"), N_("Бас, гітара, клавішні, вокал")],
+  ["tabs", N_("Таби баса й гітари"), N_("Текстова табулатура (потрібні ноти мелодій)")],
+  ["reaper", N_("Проєкт REAPER"), N_("Усі доріжки й MIDI вже розкладені по треках")],
 ];
 const STAGES = {
-  decode: "Читання файлу", separate: "Поділ на інструменти", save: "Збереження доріжок",
-  analysis: "Темп і тональність", drums_midi: "Ноти ударних", melody_midi: "Ноти мелодій",
-  tabs: "Таби", reaper: "Проєкт REAPER", finish: "Завершення",
+  decode: N_("Читання файлу"), separate: N_("Поділ на інструменти"), save: N_("Збереження доріжок"),
+  analysis: N_("Темп і тональність"), drums_midi: N_("Ноти ударних"), melody_midi: N_("Ноти мелодій"),
+  tabs: N_("Таби"), reaper: N_("Проєкт REAPER"), finish: N_("Завершення"),
 };
-const INSTALL_STEPS = ["Інсталятор пакетів", "Python", "Робоче середовище", "PyTorch", "Demucs, librosa, basic-pitch, ffmpeg", "Перевірка"];
+const INSTALL_STEPS = [N_("Інсталятор пакетів"), "Python", N_("Робоче середовище"), "PyTorch", "Demucs, librosa, basic-pitch, ffmpeg", N_("Перевірка"), N_("Модель поділу (≈ 80 МБ)")];
 
 const S = {
-  data: null, runtime: null, settings: null, install: { running: false },
+  data: null, runtime: null, settings: null, install: { running: false }, app: {}, update: {},
   library: [], queue: [], view: "home", songId: null, jobId: null,
-  song: null, player: null, search: "", menu: null,
+  song: null, player: null, search: "", menu: null, bannerHidden: false,
 };
 
 // ------------------------------------------------------------------ API ---
@@ -67,6 +68,14 @@ function toast(text, sub = "", kind = "", action = null, ms = 6000) {
     b.onclick = () => { action.fn(); el.remove(); };
     el.appendChild(b);
   }
+  if (kind === "err") {
+    const r = document.createElement("button");
+    r.className = "btn ghost sm";
+    r.title = t("Повідомити про проблему");
+    r.innerHTML = icon("bug");
+    r.onclick = () => { el.remove(); showFeedback("bug", `${text}\n${sub}`.trim()); };
+    el.appendChild(r);
+  }
   const x = document.createElement("button");
   x.className = "btn ghost sm";
   x.innerHTML = icon("x");
@@ -89,7 +98,7 @@ function modal({ title, body, wide = false, buttons = [] }) {
   buttons.forEach((b) => {
     const el = document.createElement("button");
     el.className = `btn ${b.kind || ""}`;
-    el.textContent = b.label;
+    el.innerHTML = (b.icon ? icon(b.icon) : "") + esc(b.label);
     el.onclick = async () => { if ((await b.fn?.()) !== false) close(); };
     foot.appendChild(el);
   });
@@ -106,7 +115,7 @@ function confirmBox(title, text, okLabel, danger = false) {
     modal({
       title, body: `<p class="muted" style="margin:0 0 6px">${esc(text)}</p>`,
       buttons: [
-        { label: "Скасувати", fn: () => resolve(false) },
+        { label: t("Скасувати"), fn: () => resolve(false) },
         { label: okLabel, kind: danger ? "danger" : "primary", fn: () => resolve(true) },
       ],
     });
@@ -114,7 +123,7 @@ function confirmBox(title, text, okLabel, danger = false) {
 }
 
 const fmtDur = (s) => (s ? fmtTime(s, false) : "");
-const fmtEta = (s) => (s == null ? "" : s < 60 ? `≈ ${s} с` : `≈ ${Math.floor(s / 60)} хв ${s % 60} с`);
+const fmtEta = (s) => (s == null ? "" : s < 60 ? t("≈ {s} с", { s }) : t("≈ {m} хв {s} с", { m: Math.floor(s / 60), s: s % 60 }));
 function setRangeFill(el) {
   const p = ((el.value - el.min) / (el.max - el.min)) * 100;
   el.style.setProperty("--p", `${p}%`);
@@ -137,8 +146,8 @@ function renderSidebar() {
   $("#btn-clear-queue").hidden = !q.some((j) => !["queued", "running"].includes(j.status));
   const queueHtml = q.map((j) => {
     const st = {
-      queued: "У черзі", running: `${j.stage_title || "Запуск"} · ${Math.round(j.overall)}%`,
-      done: "Готово — відкрити", error: j.error || "Помилка", cancelled: "Скасовано",
+      queued: t("У черзі"), running: `${STAGES[j.stage] ? t(STAGES[j.stage]) : t("Запуск…")} · ${Math.round(j.overall)}%`,
+      done: t("Готово — відкрити"), error: j.error || t("Помилка"), cancelled: t("Скасовано"),
     }[j.status];
     const cls = j.status === "error" ? "err" : j.status === "done" ? "ok" : "";
     const active = S.view === "job" && S.jobId === j.id ? "active" : "";
@@ -163,19 +172,70 @@ function renderSidebar() {
         <div class="m"><span class="dots">${s.stems.map((id) => `<i style="background:${STEMS[id]?.color || "#888"}"></i>`).join("")}</span>
         ${[fmtDur(s.duration), s.bpm ? `${Math.round(s.bpm)} BPM` : "", s.key || ""].filter(Boolean).join(" · ")}</div>
       </button>`).join("")
-    : `<div class="empty-note">${S.library.length ? "Нічого не знайдено" : "Тут з'являться розібрані пісні"}</div>`;
+    : `<div class="empty-note">${S.library.length ? t("Нічого не знайдено") : t("Тут з'являться розібрані пісні")}</div>`;
   if (setHtml($("#library"), libHtml)) $$("#library [data-song]").forEach((el) => (el.onclick = () => openSong(el.dataset.song)));
 
   // GPU
-  const rt = S.runtime;
-  const info = rt?.info;
+  const info = S.runtime?.info;
   const chip = $("#gpu-chip");
   if (info) {
-    setHtml(chip, `<i class="led ${info.cuda ? "on" : ""}"></i><span>${esc(info.cuda ? info.gpu_name || "GPU" : "Процесор (CPU)")}</span>`);
+    setHtml(chip, `<i class="led ${info.cuda ? "on" : ""}"></i><span>${esc(info.cuda ? info.gpu_name || "GPU" : t("Процесор (CPU)"))}</span>`);
     chip.title = `torch ${info.torch}, demucs ${info.demucs}`;
   } else {
-    setHtml(chip, `<i class="led"></i><span>Компоненти не встановлено</span>`);
+    setHtml(chip, `<i class="led"></i><span>${esc(t("Компоненти не встановлено"))}</span>`);
   }
+  renderBanner();
+}
+
+// ---------------------------------------------------------------- банер ---
+function renderBanner() {
+  const u = S.update || {};
+  const el = $("#banner");
+  let html = "";
+  const skipped = S.settings?.skipped_version && S.settings.skipped_version === u.version;
+  if (["available", "downloading", "ready", "error"].includes(u.status) && u.version && !skipped && !S.bannerHidden) {
+    const notes = u.notes ? `<button class="link" id="b-notes">${esc(t("Що нового?"))}</button>` : "";
+    let actions;
+    if (u.status === "downloading") {
+      actions = `<div class="mini-progress"><b style="width:${u.progress || 0}%"></b></div><span class="muted">${Math.round(u.progress || 0)}%</span>`;
+    } else if (u.status === "ready") {
+      actions = `<button class="btn sm primary" id="b-apply">${icon("refresh")}${esc(t("Перезапустити й оновити"))}</button>`;
+    } else if (!u.can_apply) {
+      actions = `<button class="btn sm primary" id="b-page">${icon("external")}${esc(t("Сторінка завантаження"))}</button>`;
+    } else {
+      actions = `<button class="btn sm primary" id="b-download">${icon("download")}${esc(t("Оновити"))}</button>`;
+    }
+    const err = u.status === "error" && u.error ? `<span class="b-err">${esc(u.error)}</span>` : "";
+    html = `<div class="banner">${icon("sparkle")}<div class="b-text"><b>${esc(t("Доступна нова версія {v}", { v: u.version }))}</b>
+      <span class="muted">${esc(t("у вас {v}", { v: u.current }))}</span> ${notes} ${err}</div>
+      <div class="b-actions">${actions}
+      ${u.status !== "downloading" ? `<button class="btn sm ghost" id="b-later">${esc(t("Пізніше"))}</button>` : ""}</div></div>`;
+  } else if (S.app?.frozen && !S.app.installed && S.runtime?.ready && !S.bannerHidden) {
+    html = `<div class="banner calm">${icon("info")}<div class="b-text"><b>${esc(t("Програму запущено без встановлення"))}</b>
+      <span class="muted">${esc(t("Встановіть, щоб з'явився ярлик на робочому столі й працювали оновлення."))}</span></div>
+      <div class="b-actions"><button class="btn sm primary" id="b-install">${esc(t("Встановити"))}</button>
+      <button class="btn sm ghost" id="b-later">${esc(t("Пізніше"))}</button></div></div>`;
+  }
+  if (!setHtml(el, html)) return;
+  el.hidden = !html;
+  const on = (sel, fn) => { const b = $(sel, el); if (b) b.onclick = fn; };
+  on("#b-download", () => api("update_download").catch((e) => toast(t("Не вдалося"), e.message, "err")));
+  on("#b-apply", async () => {
+    if (S.queue.some((j) => ["queued", "running"].includes(j.status))) { toast(t("Зачекайте завершення обробки."), "", "err"); return; }
+    try { await api("update_apply"); document.body.innerHTML = `<div class="restarting">${icon("refresh")}<p>${esc(t("Оновлюю й перезапускаю…"))}</p></div>`; }
+    catch (e) { toast(t("Не вдалося оновити"), e.message, "err"); }
+  });
+  on("#b-page", () => api("open_url", u.page));
+  on("#b-notes", () => modal({
+    title: t("Що нового у версії {v}", { v: u.version }),
+    body: `<div class="notes">${esc(u.notes)}</div>`, wide: true,
+    buttons: [{ label: t("Відкрити на GitHub"), fn: () => api("open_url", u.page) }, { label: t("Закрити"), kind: "primary" }],
+  }));
+  on("#b-later", () => { S.bannerHidden = true; renderBanner(); });
+  on("#b-install", async () => {
+    try { S.app = await api("install_app", true); toast(t("StemDeck встановлено"), t("Ярлик — на робочому столі й у меню «Пуск»."), "ok"); renderBanner(); }
+    catch (e) { toast(t("Не вдалося встановити"), e.message, "err"); }
+  });
 }
 
 // ---------------------------------------------------------------- views ---
@@ -201,43 +261,71 @@ function renderMain() {
   bindMain();
 }
 
+function langPills() {
+  return `<div class="lang-pills">${icon("globe")}${LANGS.map(([code, name]) =>
+    `<button class="${I18N.lang === code ? "on" : ""}" data-lang="${code}">${name}</button>`).join("")}</div>`;
+}
+
 function viewSetup() {
   const rt = S.runtime || {};
   const gpu = rt.gpu || {};
   const st = S.install || {};
   const running = st.running;
   const step = st.step || 0;
-  const pct = st.step ? (st.overall ?? ((step - 1) / (st.total || 6)) * 100) : 0;
+  const pct = st.step ? (st.overall ?? ((step - 1) / (st.total || 7)) * 100) : 0;
+  const reinstall = !!S.app?.installed || !!rt.info;
+  const hasGpu = gpu.flavor && gpu.flavor !== "cpu";
+
+  if (!running && !step && !st.error) {
+    // ---- вітання: одна велика кнопка ----
+    return `<section class="view"><div class="welcome">
+      ${langPills()}
+      <img class="welcome-logo" src="logo.png" alt="">
+      <h1>${esc(reinstall ? t("Потрібно оновити компоненти") : t("Привіт! Це StemDeck"))}</h1>
+      <p class="lead">${esc(t("Розбирає пісню на вокал, гітару, бас, клавішні й ударні. Слухайте кожен інструмент окремо, сповільнюйте, вчіть партії."))}</p>
+      <ul class="welcome-points">
+        <li>${icon("check")}<span>${esc(t("Натисніть одну кнопку — далі все само."))}</span></li>
+        <li>${icon("check")}<span>${esc(hasGpu
+          ? t("Знайдено відеокарту {gpu} — розбір пісні займатиме менше хвилини.", { gpu: gpu.name })
+          : t("Відеокарти NVIDIA не знайдено — програма працюватиме на процесорі (пісня розбирається кілька хвилин)."))}</span></li>
+        <li>${icon("check")}<span>${esc(t("Завантажиться {size} (один раз). Зазвичай це 5–15 хвилин.", { size: gpu.size || "" }))}</span></li>
+      </ul>
+      <button class="btn primary huge" id="btn-install">${icon("download")}${esc(reinstall ? t("Оновити компоненти") : t("Встановити"))}</button>
+      <details class="advanced"><summary>${esc(t("Додатково"))}</summary>
+        ${hasGpu ? `<label class="toggle"><input type="checkbox" id="force-cpu"><span class="sw"></span><span><b>${esc(t("Без відеокарти"))}</b><small>${esc(t("лише процесор, {size}", { size: gpu.cpu_size || "" }))}</small></span></label>` : ""}
+        ${S.app?.frozen && !S.app.running_installed ? `<label class="toggle"><input type="checkbox" id="desktop-link" checked><span class="sw"></span><span><b>${esc(t("Ярлик на робочому столі"))}</b><small>${esc(S.app.install_dir || "")}</small></span></label>` : ""}
+        <dl class="info-grid">
+          <dt>${esc(t("Відеокарта"))}</dt><dd>${esc(gpu.name || t("немає NVIDIA"))}</dd>
+          <dt>${esc(t("Прискорення"))}</dt><dd>${esc(gpu.title || "")}</dd>
+          <dt>${esc(t("Потрібно місця"))}</dt><dd>${esc(gpu.disk || "")}</dd>
+          <dt>${esc(t("Папка компонентів"))}</dt><dd>${esc(rt.home || "")}</dd>
+        </dl>
+      </details>
+    </div></section>`;
+  }
+
+  // ---- процес встановлення ----
   const steps = INSTALL_STEPS.map((name, i) => {
     const n = i + 1;
-    const cls = n < step || st.done ? "done" : n === step && running ? "cur" : "";
-    return `<li class="${cls}"><span class="st">${cls === "done" ? icon("check") : ""}</span>${esc(n === 4 ? `${name} (${gpu.title || ""})` : name)}</li>`;
+    const cls = n < step || st.done ? "done" : n === step && running ? "cur" : n === step && st.error ? "fail" : "";
+    const label = n === 4 ? `${name} (${gpu.title || ""})` : t(name);
+    return `<li class="${cls}"><span class="st">${cls === "done" ? icon("check") : cls === "fail" ? icon("x") : ""}</span>${esc(label)}</li>`;
   }).join("");
   return `<section class="view"><div class="job-card">
-    <h1>Ласкаво просимо до StemDeck</h1>
-    <p class="lead">Щоб розбирати треки, програмі потрібні компоненти штучного інтелекту (Demucs, PyTorch та інші).
-      Вони встановлюються один раз у окрему папку й не чіпають інші програми на комп'ютері.</p>
-    <div class="card">
-      <h2>${icon("cpu")} Ваш комп'ютер</h2>
-      <dl class="info-grid">
-        <dt>Відеокарта</dt><dd>${esc(gpu.name || "NVIDIA не знайдено — працюватиме на процесорі")}</dd>
-        <dt>Прискорення</dt><dd>${esc(gpu.title || "")}</dd>
-        <dt>Обсяг завантаження</dt><dd>${esc(gpu.size || "")}</dd>
-        <dt>Папка</dt><dd>${esc(rt.home || "")}</dd>
-      </dl>
-      ${running || st.done ? "" : `
-        <div style="display:flex;gap:12px;align-items:center;margin-top:18px;flex-wrap:wrap">
-          <button class="btn primary" id="btn-install" data-icon="download">Встановити компоненти</button>
-          ${gpu.flavor !== "cpu" ? `<label class="toggle" style="padding:0"><input type="checkbox" id="force-cpu"><span class="sw"></span><span><b>Без відеокарти</b><small>лише процесор, ≈ 0.8 ГБ</small></span></label>` : ""}
-        </div>`}
-      ${st.error ? `<div class="alert">${esc(st.error)}</div>` : ""}
-    </div>
-    ${running || step ? `
+    <h1>${esc(st.error ? t("Встановлення не завершилось") : t("Встановлюю StemDeck…"))}</h1>
+    <p class="lead">${esc(st.error ? t("Нічого страшного — вже завантажене збережено. Виправте причину нижче й натисніть «Спробувати ще раз».") : t("Можна займатися іншими справами. Не закривайте програму й не вимикайте інтернет."))}</p>
+    ${st.error ? `<div class="alert">${esc(st.error)}</div>
+      <div style="display:flex;gap:10px;margin:16px 0 8px;flex-wrap:wrap">
+        <button class="btn primary" id="btn-install">${icon("refresh")}${esc(t("Спробувати ще раз"))}</button>
+        <button class="btn" id="btn-report">${icon("bug")}${esc(t("Повідомити про проблему"))}</button>
+      </div>` : ""}
+    ${step ? `
       <div class="progress-row"><span>${esc(st.label || "")}</span><b>${Math.round(pct)}%</b></div>
       <div class="progress ${running ? "live" : ""}"><b style="width:${pct}%"></b></div>
-      <ul class="steps">${steps}</ul>
-      ${running ? `<div style="margin-top:16px"><button class="btn" id="btn-install-cancel">Скасувати</button></div>` : ""}
-      <div class="log" id="install-log">${esc((st.lines || []).slice(-80).join("\n"))}</div>` : ""}
+      <ul class="steps">${steps}</ul>` : ""}
+    ${running ? `<div style="margin-top:16px"><button class="btn" id="btn-install-cancel">${esc(t("Скасувати"))}</button></div>` : ""}
+    <details class="advanced" ${st.error ? "open" : ""}><summary>${esc(t("Технічні подробиці"))}</summary>
+      <div class="log" id="install-log">${esc((st.lines || []).slice(-80).join("\n"))}</div></details>
   </div></section>`;
 }
 
@@ -246,30 +334,29 @@ function viewHome() {
   const model = MODELS[s.model] ? s.model : "htdemucs_6s";
   const f = s.features;
   return `<section class="view">
-    <h1>Розбери трек на інструменти</h1>
-    <p class="lead">Перетягніть пісню у вікно або оберіть файл — StemDeck розкладе її на окремі доріжки, визначить темп і тональність,
-      запише ноти й підготує проєкт для REAPER. Слухайте кожен інструмент окремо прямо тут.</p>
+    <h1>${esc(t("Розбери трек на інструменти"))}</h1>
+    <p class="lead">${esc(t("Перетягніть пісню у вікно або оберіть файл — StemDeck розкладе її на окремі доріжки, визначить темп і тональність, запише ноти й підготує проєкт для REAPER. Слухайте кожен інструмент окремо прямо тут."))}</p>
     <div class="dropzone" id="dropzone">
       <div class="big-icon">${icon("upload")}</div>
-      <h3>Перетягніть сюди аудіо або відео</h3>
-      <p>або</p>
-      <button class="btn primary" id="btn-pick">Обрати файли…</button>
-      <div class="stem-preview">${MODELS[model].stems.map((id) => `<span class="stem-chip"><i style="background:${STEMS[id].color}"></i>${STEMS[id].title}</span>`).join("")}</div>
-      <div class="formats">MP3 · WAV · FLAC · M4A/AAC · OGG · OPUS · WMA · AIFF · MP4 · MKV · WEBM · можна кілька файлів одразу</div>
+      <h3>${esc(t("Перетягніть сюди аудіо або відео"))}</h3>
+      <p>${esc(t("або"))}</p>
+      <button class="btn primary" id="btn-pick">${esc(t("Обрати файли…"))}</button>
+      <div class="stem-preview">${MODELS[model].stems.map((id) => `<span class="stem-chip"><i style="background:${STEMS[id].color}"></i>${esc(stemTitle(id))}</span>`).join("")}</div>
+      <div class="formats">MP3 · WAV · FLAC · M4A/AAC · OGG · OPUS · WMA · AIFF · MP4 · MKV · WEBM · ${esc(t("можна кілька файлів одразу"))}</div>
     </div>
     <div class="options">
       <div class="card">
-        <h2>${icon("sliders")} Як розділяти</h2>
+        <h2>${icon("sliders")} ${esc(t("Як розділяти"))}</h2>
         <div class="choice">${Object.entries(MODELS).map(([id, m]) => `
           <label><input type="radio" name="model" value="${id}" ${id === model ? "checked" : ""}><span class="radio"></span>
-            <span><b>${esc(m.title)}${m.badge ? `<span class="badge">${m.badge}</span>` : ""}</b><small>${esc(m.desc)}</small></span></label>`).join("")}
+            <span><b>${esc(t(m.title))}${m.badge ? `<span class="badge">${esc(t(m.badge))}</span>` : ""}</b><small>${esc(t(m.desc))}</small></span></label>`).join("")}
         </div>
       </div>
       <div class="card">
-        <h2>${icon("notes")} Що ще зробити</h2>
+        <h2>${icon("notes")} ${esc(t("Що ще зробити"))}</h2>
         <div class="toggles">${FEATURES.map(([key, title, desc]) => `
           <label class="toggle"><input type="checkbox" data-feature="${key}" ${f[key] ? "checked" : ""} ${key === "tabs" && !f.melody_midi ? "disabled" : ""}>
-            <span class="sw"></span><span><b>${esc(title)}</b><small>${esc(desc)}</small></span></label>`).join("")}
+            <span class="sw"></span><span><b>${esc(t(title))}</b><small>${esc(t(desc))}</small></span></label>`).join("")}
         </div>
       </div>
     </div>
@@ -284,32 +371,33 @@ function viewJob() {
     const done = j.status === "done" || (j.status === "running" && i < j.stage_index);
     const cur = j.status === "running" && i === j.stage_index;
     const pct = cur && j.pct > 0 && j.pct < 100 ? `<span class="pc">${Math.round(j.pct)}%</span>` : "";
-    return `<li class="${done ? "done" : cur ? "cur" : ""}"><span class="st">${done ? icon("check") : ""}</span>${esc(STAGES[st] || st)}${pct}</li>`;
+    return `<li class="${done ? "done" : cur ? "cur" : ""}"><span class="st">${done ? icon("check") : ""}</span>${esc(STAGES[st] ? t(STAGES[st]) : st)}${pct}</li>`;
   }).join("");
   const elapsed = j.started ? Math.round((j.finished || Date.now() / 1000) - j.started) : 0;
   const statusText = {
-    queued: "Чекає в черзі", running: j.detail || j.stage_title || "Обробка…",
-    done: `Готово за ${fmtEta(elapsed).replace("≈ ", "")}`, error: "Не вдалося обробити", cancelled: "Скасовано",
+    queued: t("Чекає в черзі"), running: j.detail || (STAGES[j.stage] ? t(STAGES[j.stage]) : t("Обробка…")),
+    done: t("Готово за {t}", { t: fmtEta(elapsed).replace("≈ ", "") }), error: t("Не вдалося обробити"), cancelled: t("Скасовано"),
   }[j.status];
   return `<section class="view"><div class="job-card">
     <h1>${esc(j.title)}</h1>
     <p class="lead" style="margin-bottom:8px">${esc(j.input)}</p>
-    <div class="progress-row"><span>${esc(statusText)}${j.status === "running" && j.eta ? ` · залишилось ${fmtEta(j.eta)}` : ""}</span><b>${Math.round(j.status === "done" ? 100 : j.overall || 0)}%</b></div>
+    <div class="progress-row"><span>${esc(statusText)}${j.status === "running" && j.eta ? ` · ${esc(t("залишилось {t}", { t: fmtEta(j.eta) }))}` : ""}</span><b>${Math.round(j.status === "done" ? 100 : j.overall || 0)}%</b></div>
     <div class="progress ${j.status === "queued" ? "indet" : j.status === "running" ? "live" : ""}"><b style="width:${j.status === "done" ? 100 : j.overall || 0}%"></b></div>
     <ul class="steps">${steps}</ul>
     ${j.status === "error" ? `<div class="alert">${esc(j.error)}</div>` : ""}
-    <div style="display:flex;gap:10px;margin-top:22px">
-      ${["queued", "running"].includes(j.status) ? `<button class="btn" id="btn-cancel-job" data-icon="x">Скасувати</button>` : ""}
-      ${j.status === "done" ? `<button class="btn primary" id="btn-open-done" data-icon="headphones">Відкрити мікшер</button>` : ""}
-      ${j.status === "error" ? `<button class="btn" id="btn-logs" data-icon="file">Відкрити журнал</button>` : ""}
-      <button class="btn ghost" id="btn-home">До головної</button>
+    <div style="display:flex;gap:10px;margin-top:22px;flex-wrap:wrap">
+      ${["queued", "running"].includes(j.status) ? `<button class="btn" id="btn-cancel-job">${icon("x")}${esc(t("Скасувати"))}</button>` : ""}
+      ${j.status === "done" ? `<button class="btn primary" id="btn-open-done">${icon("headphones")}${esc(t("Відкрити мікшер"))}</button>` : ""}
+      ${j.status === "error" ? `<button class="btn" id="btn-report">${icon("bug")}${esc(t("Повідомити про цю помилку"))}</button>
+        <button class="btn ghost" id="btn-logs">${icon("file")}${esc(t("Журнал"))}</button>` : ""}
+      <button class="btn ghost" id="btn-home">${esc(t("До головної"))}</button>
     </div>
   </div></section>`;
 }
 
 function bindMain() {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
-  on("#btn-install", () => install($("#force-cpu")?.checked));
+  on("#btn-install", () => install($("#force-cpu")?.checked, $("#desktop-link") ? $("#desktop-link").checked : true));
   on("#btn-install-cancel", () => api("runtime_cancel"));
   on("#btn-pick", (e) => { e.stopPropagation(); pickFiles(); });
   on("#dropzone", pickFiles);
@@ -317,6 +405,11 @@ function bindMain() {
   on("#btn-open-done", () => { const j = S.queue.find((x) => x.id === S.jobId); openSong(j.song_id); });
   on("#btn-logs", () => api("open_logs"));
   on("#btn-home", () => { setView("home"); renderAll(); });
+  on("#btn-report", () => {
+    const j = S.view === "job" ? S.queue.find((x) => x.id === S.jobId) : null;
+    showFeedback("bug", j ? `${j.title}${j.input.match(/\.[^.\\/]+$/)?.[0] || ""}: ${j.error}` : S.install?.error || "");
+  });
+  $$("[data-lang]").forEach((b) => (b.onclick = () => setLanguage(b.dataset.lang)));
   $$('input[name="model"]').forEach((el) => (el.onchange = () => saveSettings({ model: el.value })));
   $$("[data-feature]").forEach((el) => (el.onchange = () => {
     const features = { ...S.settings.features, [el.dataset.feature]: el.checked };
@@ -327,13 +420,22 @@ function bindMain() {
   if (log) log.scrollTop = log.scrollHeight;
 }
 
+async function setLanguage(lang) {
+  S.settings = await api("set_language", lang);
+  await loadLang(S.settings.lang);
+  _htmlCache.clear();
+  S.runtime = await api("runtime_status"); // підписи відеокарти/розмірів — новою мовою
+  if (S.view === "song" && S.song) renderSong();
+  renderAll();
+}
+
 async function saveSettings(patch) {
   S.settings = await api("save_settings", patch);
   renderAll();
 }
 
-async function install(forceCpu) {
-  S.install = await api("runtime_install", !!forceCpu);
+async function install(forceCpu, desktop) {
+  S.install = await api("runtime_install", !!forceCpu, desktop !== false);
   renderMain();
 }
 
@@ -343,15 +445,15 @@ async function pickFiles() {
 }
 
 async function addFiles(files) {
-  if (!S.runtime?.ready) { toast("Спершу встановіть компоненти", "", "err"); return; }
+  if (!S.runtime?.ready) { toast(t("Спершу встановіть компоненти"), "", "err"); return; }
   const added = await api("add_files", files, null);
-  if (!added.length) { toast("Файли не додано", "Перевірте, що це аудіо або відео", "err"); return; }
+  if (!added.length) { toast(t("Файли не додано"), t("Перевірте, що це аудіо або відео"), "err"); return; }
   const bad = added.filter((j) => j.status === "error");
-  if (bad.length) toast(`Пропущено: ${bad.map((j) => j.title).join(", ")}`, bad[0].error, "err");
+  if (bad.length) toast(t("Пропущено: {names}", { names: bad.map((j) => j.title).join(", ") }), bad[0].error, "err");
   const first = added.find((j) => j.status === "queued");
   await refreshQueue();
   if (first && S.view !== "song") showJob(first.id);
-  else if (first) toast(`Додано в обробку: ${added.length}`, "Прогрес видно ліворуч у розділі «Обробка»", "ok");
+  else if (first) toast(t("Додано в обробку: {n}", { n: added.length }), t("Прогрес видно ліворуч у розділі «Обробка»"), "ok");
 }
 
 function showJob(id) {
@@ -371,7 +473,7 @@ async function openSong(id) {
   try {
     data = await api("get_song", id);
   } catch (e) {
-    toast("Не вдалося відкрити пісню", e.message, "err");
+    toast(t("Не вдалося відкрити пісню"), e.message, "err");
     return;
   }
   setView("song");
@@ -385,11 +487,11 @@ function songLanes(data) {
   const p = data.project;
   const maxLevel = Math.max(...p.stems.map((s) => s.level || 0), 1e-6);
   const lanes = p.stems.map((s) => ({
-    id: s.id, kind: "stem", title: STEMS[s.id]?.title || s.title, color: STEMS[s.id]?.color || s.color,
+    id: s.id, kind: "stem", title: stemTitle(s.id, s.title), color: STEMS[s.id]?.color || s.color,
     rel: s.file, url: data.media + s.file, quiet: (s.level || 0) < maxLevel * 0.15,
   }));
-  if (p.click) lanes.push({ id: "click", kind: "click", title: "Метроном", color: STEMS.click.color, rel: p.click, url: data.media + p.click, mute: true, vol: 0.7 });
-  if (p.original) lanes.push({ id: "original", kind: "original", title: "Оригінал", color: STEMS.original.color, rel: p.original, url: data.media + p.original, mute: true });
+  if (p.click) lanes.push({ id: "click", kind: "click", title: stemTitle("click"), color: STEMS.click.color, rel: p.click, url: data.media + p.click, mute: true, vol: 0.7 });
+  if (p.original) lanes.push({ id: "original", kind: "original", title: stemTitle("original"), color: STEMS.original.color, rel: p.original, url: data.media + p.original, mute: true });
   return lanes;
 }
 
@@ -399,8 +501,8 @@ function renderSong() {
   const lanes = songLanes(data);
   if (S.player) S.player.destroy();
   const player = (S.player = new StemPlayer(lanes, p.duration));
-  const key = p.key?.key ? `${p.key.key} · ${p.key.key_name}` : null;
-  const modelTitle = MODELS[p.model]?.title || p.model;
+  const key = p.key?.key ? `${p.key.key} · ${keyName(p.key)}` : null;
+  const modelTitle = MODELS[p.model] ? t(MODELS[p.model].title) : p.model;
 
   const main = $("#main");
   _htmlCache.delete(main);
@@ -410,51 +512,51 @@ function renderSong() {
         <h1 title="${esc(p.title)}">${esc(p.title)}</h1>
         <div class="meta">
           <span>${icon("clock")}${fmtDur(p.duration)}</span>
-          ${p.bpm ? `<span title="Темп (оцінка)">${icon("metronome")}${p.bpm} BPM</span>` : ""}
-          ${key ? `<span title="Тональність (оцінка, певність ${Math.round((p.key.confidence || 0) * 100)}%)">${icon("key")}${esc(key)}</span>` : ""}
-          <span title="Модель поділу">${icon("sliders")}${esc(modelTitle)}</span>
-          <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0))} с</span>
+          ${p.bpm ? `<span title="${esc(t("Темп (оцінка)"))}">${icon("metronome")}${p.bpm} BPM</span>` : ""}
+          ${key ? `<span title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}${esc(key)}</span>` : ""}
+          <span title="${esc(t("Модель поділу"))}">${icon("sliders")}${esc(modelTitle)}</span>
+          <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${t("{n} с", { n: Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0)) })}</span>
         </div>
       </div>
       <div class="head-actions">
-        <button class="btn" id="a-folder" data-icon="folder">Папка</button>
-        ${p.reaper ? `<button class="btn" id="a-reaper" data-icon="daw">REAPER</button>` : ""}
-        <button class="btn primary" id="a-export" data-icon="download">Експорт міксу</button>
-        <button class="btn ghost icon-btn" id="a-more" data-icon="more" title="Ще"></button>
+        <button class="btn" id="a-folder">${icon("folder")}${esc(t("Папка"))}</button>
+        ${p.reaper ? `<button class="btn" id="a-reaper">${icon("daw")}REAPER</button>` : ""}
+        <button class="btn primary" id="a-export">${icon("download")}${esc(t("Експорт міксу"))}</button>
+        <button class="btn ghost icon-btn" id="a-more" title="${esc(t("Ще"))}">${icon("more")}</button>
       </div>
     </div>
 
     <div class="transport">
-      <button class="play" id="t-play" title="Відтворення (пробіл)">${icon("play")}</button>
+      <button class="play" id="t-play" title="${esc(t("Відтворення (пробіл)"))}">${icon("play")}</button>
       <div class="time" id="t-time">0:00.0 <small>/ ${fmtTime(p.duration)}</small></div>
-      <div class="tgroup" title="Швидкість без зміни тону">
-        <label>Темп</label>
-        <input type="range" id="t-speed" min="0.5" max="1.25" step="0.05" value="1" style="width:96px" title="Подвійний клік — 100%">
+      <div class="tgroup" title="${esc(t("Швидкість без зміни тону"))}">
+        <label>${esc(t("Темп"))}</label>
+        <input type="range" id="t-speed" min="0.5" max="1.25" step="0.05" value="1" style="width:96px" title="${esc(t("Подвійний клік — 100%"))}">
         <span class="speed-val" id="t-speed-val">100%</span>
         <button class="tbtn" data-speed="0.5">50%</button><button class="tbtn" data-speed="0.75">75%</button>
       </div>
       <div class="tgroup">
-        <button class="tbtn" id="t-loop" title="Цикл (L). Протягніть мишею по хвилі, щоб виділити фрагмент">${icon("loop")}<span id="t-loop-label">Цикл</span></button>
-        <button class="tbtn" id="t-loop-clear" title="Прибрати цикл" hidden>${icon("x")}</button>
+        <button class="tbtn" id="t-loop" title="${esc(t("Цикл (L). Протягніть мишею по хвилі, щоб виділити фрагмент"))}">${icon("loop")}<span id="t-loop-label">${esc(t("Цикл"))}</span></button>
+        <button class="tbtn" id="t-loop-clear" title="${esc(t("Прибрати цикл"))}" hidden>${icon("x")}</button>
       </div>
-      ${p.click ? `<button class="tbtn" id="t-click" title="Метроном (K)">${icon("metronome")}Клік</button>` : ""}
-      <button class="tbtn" id="t-compare" title="Порівняти з оригіналом (O)">${icon("compare")}Оригінал</button>
-      <div class="tgroup" style="margin-left:auto" title="Загальна гучність">
+      ${p.click ? `<button class="tbtn" id="t-click" title="${esc(t("Метроном (K)"))}">${icon("metronome")}${esc(t("Клік"))}</button>` : ""}
+      <button class="tbtn" id="t-compare" title="${esc(t("Порівняти з оригіналом (O)"))}">${icon("compare")}${esc(t("Оригінал"))}</button>
+      <div class="tgroup" style="margin-left:auto" title="${esc(t("Загальна гучність"))}">
         ${icon("headphones")}<input type="range" id="t-master" min="0" max="1" step="0.01" value="1" style="width:80px">
       </div>
     </div>
 
     <div class="tracks-wrap" id="tracks">
-      <div class="ruler-row"><div class="hint">${p.beats?.length ? "такти" : "час"}</div><div class="ruler" id="ruler"><canvas></canvas></div></div>
+      <div class="ruler-row"><div class="hint">${esc(p.beats?.length ? t("такти") : t("час"))}</div><div class="ruler" id="ruler"><canvas></canvas></div></div>
       <div class="lanes" id="lanes">
         ${lanes.map((l, i) => `
           <div class="lane ${l.quiet ? "quiet" : ""}" data-i="${i}" style="--c:${l.color}">
             <div class="ctl">
-              <div class="name">${esc(l.title)}<small></small></div>
+              <div class="name">${esc(l.title)}<small data-quiet="${esc(t("майже тиша"))}"></small></div>
               <div class="row">
-                <button class="ms m" title="Вимкнути (mute)">M</button>
-                <button class="ms s" title="Соло — слухати лише цю доріжку${i < 9 ? ` (${i + 1})` : ""}">S</button>
-                <input type="range" min="0" max="1" step="0.01" value="${l.vol ?? 1}" title="Гучність">
+                <button class="ms m" title="${esc(t("Вимкнути (mute)"))}">M</button>
+                <button class="ms s" title="${esc(t("Соло — слухати лише цю доріжку"))}${i < 9 ? ` (${i + 1})` : ""}">S</button>
+                <input type="range" min="0" max="1" step="0.01" value="${l.vol ?? 1}" title="${esc(t("Гучність"))}">
               </div>
             </div>
             <div class="wave"><canvas class="base"></canvas><div class="played"><canvas class="full"></canvas></div></div>
@@ -463,13 +565,12 @@ function renderSong() {
       </div>
       ${filesSection(data)}
       <div class="shortcuts">
-        <span><span class="kbd">Пробіл</span> старт/пауза</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 с</span>
-        <span><span class="kbd">L</span> цикл</span><span><span class="kbd">1</span>–<span class="kbd">9</span> соло</span>
-        <span><span class="kbd">K</span> метроном</span><span><span class="kbd">O</span> оригінал</span><span>Протягніть по хвилі — виділити фрагмент для циклу</span>
+        <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
+        <span><span class="kbd">L</span> ${esc(t("цикл"))}</span><span><span class="kbd">1</span>–<span class="kbd">9</span> ${esc(t("соло"))}</span>
+        <span><span class="kbd">K</span> ${esc(t("метроном"))}</span><span><span class="kbd">O</span> ${esc(t("оригінал"))}</span><span>${esc(t("Протягніть по хвилі — виділити фрагмент для циклу"))}</span>
       </div>
     </div>
   </section>`;
-  hydrateIcons(main);
   bindSong(player, data, lanes);
 }
 
@@ -477,28 +578,29 @@ function filesSection(data) {
   const p = data.project;
   const midi = p.midi || [];
   const tabs = p.tabs || [];
+  const reveal = esc(t("Показати в Провіднику"));
   const stemRows = p.stems.map((s) => `<div class="file-row"><i style="background:${STEMS[s.id]?.color}"></i>
-      <div class="fn">${esc(STEMS[s.id]?.title || s.id)}<small>${esc(s.file)}</small></div>
-      <button class="btn sm ghost" data-reveal="${esc(s.file)}" title="Показати в Провіднику">${icon("folder")}</button></div>`).join("");
+      <div class="fn">${esc(stemTitle(s.id))}<small>${esc(s.file)}</small></div>
+      <button class="btn sm ghost" data-reveal="${esc(s.file)}" title="${reveal}">${icon("folder")}</button></div>`).join("");
   return `<div class="files">
-    <div class="card"><h2>${icon("music")} Доріжки (WAV)</h2>${stemRows}
-      <p class="note">Перетягуйте файли прямо з Провідника у свою DAW.</p></div>
-    <div class="card"><h2>${icon("notes")} Ноти (MIDI)</h2>
+    <div class="card"><h2>${icon("music")} ${esc(t("Доріжки (WAV)"))}</h2>${stemRows}
+      <p class="note">${esc(t("Перетягуйте файли прямо з Провідника у свою DAW."))}</p></div>
+    <div class="card"><h2>${icon("notes")} ${esc(t("Ноти (MIDI)"))}</h2>
       ${midi.length ? midi.map((m) => `<div class="file-row"><i style="background:${STEMS[m.stem]?.color}"></i>
-        <div class="fn">${esc(STEMS[m.stem]?.title || m.stem)}<small>${m.notes} нот · ${esc(m.file)}</small></div>
-        <button class="btn sm" data-open="${esc(m.file)}" title="Відкрити в програмі за замовчуванням (MuseScore, Guitar Pro…)">${icon("external")}</button>
-        <button class="btn sm ghost" data-reveal="${esc(m.file)}" title="Показати в Провіднику">${icon("folder")}</button></div>`).join("")
-        : `<p class="note">Ноти не створювались (увімкніть «Ноти» перед обробкою).</p>`}
-      ${midi.length ? `<p class="note">Автоматична чернетка. Ноти відкриваються в MuseScore (безкоштовно) як партитура.</p>` : ""}</div>
-    <div class="card"><h2>${icon("tab")} Таби</h2>
-      ${tabs.length ? tabs.map((t) => `<div class="file-row"><i style="background:${STEMS[t.stem]?.color}"></i>
-        <div class="fn">${esc(STEMS[t.stem]?.title || t.stem)}<small>${esc(t.file)}</small></div>
-        <button class="btn sm" data-tab="${esc(t.file)}" data-title="${esc(STEMS[t.stem]?.title || t.stem)}">Переглянути</button></div>`).join("")
-        : `<p class="note">${p.model === "htdemucs_6s" ? "Табів немає (потрібні «Ноти мелодій» і «Таби»)." : "Для гітарних табів оберіть режим «6 інструментів»."}</p>`}</div>
+        <div class="fn">${esc(stemTitle(m.stem))}<small>${esc(t("{n} нот", { n: m.notes }))} · ${esc(m.file)}</small></div>
+        <button class="btn sm" data-open="${esc(m.file)}" title="${esc(t("Відкрити в програмі за замовчуванням (MuseScore, Guitar Pro…)"))}">${icon("external")}</button>
+        <button class="btn sm ghost" data-reveal="${esc(m.file)}" title="${reveal}">${icon("folder")}</button></div>`).join("")
+        : `<p class="note">${esc(t("Ноти не створювались (увімкніть «Ноти» перед обробкою)."))}</p>`}
+      ${midi.length ? `<p class="note">${esc(t("Автоматична чернетка. Ноти відкриваються в MuseScore (безкоштовно) як партитура."))}</p>` : ""}</div>
+    <div class="card"><h2>${icon("tab")} ${esc(t("Таби"))}</h2>
+      ${tabs.length ? tabs.map((tb) => `<div class="file-row"><i style="background:${STEMS[tb.stem]?.color}"></i>
+        <div class="fn">${esc(stemTitle(tb.stem))}<small>${esc(tb.file)}</small></div>
+        <button class="btn sm" data-tab="${esc(tb.file)}" data-title="${esc(stemTitle(tb.stem))}">${esc(t("Переглянути"))}</button></div>`).join("")
+        : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «6 інструментів»."))}</p>`}</div>
     ${p.reaper ? `<div class="card"><h2>${icon("daw")} REAPER</h2>
-      <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${p.stems.length} доріжок${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, темп ${p.bpm}` : ""}</small></div>
-        <button class="btn sm" data-open="${esc(p.reaper)}">${icon("external")} Відкрити</button></div>
-      <p class="note">Метроном і оригінал додані вимкненими. Щоб MIDI зазвучало, додайте на доріжку інструмент (наприклад, ReaSynth або барабанний VST).</p></div>` : ""}
+      <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
+        <button class="btn sm" data-open="${esc(p.reaper)}">${icon("external")} ${esc(t("Відкрити"))}</button></div>
+      <p class="note">${esc(t("Метроном і оригінал додані вимкненими. Щоб MIDI зазвучало, додайте на доріжку інструмент (наприклад, ReaSynth або барабанний VST)."))}</p></div>` : ""}
   </div>`;
 }
 
@@ -558,11 +660,11 @@ function bindSong(player, data, lanes) {
 
   // --- відтворення й час ---
   const x2t = (clientX, rect) => Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * p.duration;
-  const update = (t) => {
+  const update = (tm) => {
     const w = overlay.clientWidth;
-    playhead.style.left = (t / p.duration) * w + "px";
-    timeEl.innerHTML = `${fmtTime(t)} <small>/ ${fmtTime(p.duration)}</small>`;
-    const frac = (t / p.duration) * 100;
+    playhead.style.left = (tm / p.duration) * w + "px";
+    timeEl.innerHTML = `${fmtTime(tm)} <small>/ ${fmtTime(p.duration)}</small>`;
+    const frac = (tm / p.duration) * 100;
     laneEls.forEach((el) => (el.querySelector(".played").style.width = frac + "%"));
     playBtn.innerHTML = icon(player.playing ? "pause" : "play");
     const L = player.loop;
@@ -616,9 +718,9 @@ function bindSong(player, data, lanes) {
     $("#t-loop-clear").hidden = !has;
     if (has) {
       const ba = barAt(L.a, p.beats), bb = barAt(L.b, p.beats);
-      $("#t-loop-label").textContent = ba ? `Такти ${ba}–${bb}` : `${fmtTime(L.a, false)}–${fmtTime(L.b, false)}`;
+      $("#t-loop-label").textContent = ba ? t("Такти {a}–{b}", { a: ba, b: bb }) : `${fmtTime(L.a, false)}–${fmtTime(L.b, false)}`;
     } else {
-      $("#t-loop-label").textContent = "Цикл";
+      $("#t-loop-label").textContent = t("Цикл");
     }
     update(player.time());
   };
@@ -627,14 +729,14 @@ function bindSong(player, data, lanes) {
     if (L.b > L.a) player.loop.on = !L.on;
     else if (p.beats?.length > 8) {
       // без виділення — цикл на 4 такти від поточного місця
-      const t = player.time();
-      let i = p.beats.findIndex((b) => b > t) - 1;
+      const tm = player.time();
+      let i = p.beats.findIndex((b) => b > tm) - 1;
       i = Math.max(0, i - (i % 4));
       const a = p.beats[i], b = p.beats[Math.min(p.beats.length - 1, i + 16)] ?? p.duration;
       player.setLoop(a, b);
     } else {
-      const t = player.time();
-      player.setLoop(t, Math.min(p.duration, t + 10));
+      const tm = player.time();
+      player.setLoop(tm, Math.min(p.duration, tm + 10));
     }
     updateLoopUi();
   };
@@ -666,30 +768,30 @@ function bindSong(player, data, lanes) {
 
   // дії
   $("#a-folder").onclick = () => api("reveal", data.id, "");
-  $("#a-reaper") && ($("#a-reaper").onclick = () => api("open_file", data.id, p.reaper).catch((e) => toast("Не вдалося відкрити REAPER", e.message, "err")));
+  $("#a-reaper") && ($("#a-reaper").onclick = () => api("open_file", data.id, p.reaper).catch((e) => toast(t("Не вдалося відкрити REAPER"), e.message, "err")));
   $("#a-export").onclick = (e) => { e.stopPropagation(); exportMenu(player, data, lanes); };
   $("#a-more").onclick = (e) => { e.stopPropagation(); moreMenu(data); };
   $$("[data-reveal]").forEach((b) => (b.onclick = () => api("reveal", data.id, b.dataset.reveal)));
-  $$("[data-open]").forEach((b) => (b.onclick = () => api("open_file", data.id, b.dataset.open).catch((e) => toast("Не вдалося відкрити файл", e.message, "err"))));
+  $$("[data-open]").forEach((b) => (b.onclick = () => api("open_file", data.id, b.dataset.open).catch((e) => toast(t("Не вдалося відкрити файл"), e.message, "err"))));
   $$("[data-tab]").forEach((b) => (b.onclick = () => showTab(data, b.dataset.tab, b.dataset.title)));
 
   // клавіатура
   S.songKeys = (e) => {
     if (S.view !== "song" || e.target.closest?.("input, textarea, select") || $("#modal-root").children.length) return;
+    const k = e.key.toLowerCase();
     if (e.code === "Space") { e.preventDefault(); player.toggle(); }
     else if (e.key === "ArrowLeft") player.seek(player.time() - 5);
     else if (e.key === "ArrowRight") player.seek(player.time() + 5);
     else if (e.key === "Home") player.seek(player.loop.on ? player.loop.a : 0);
-    else if (e.key.toLowerCase() === "l" || e.key.toLowerCase() === "д") $("#t-loop").click();
-    else if (e.key.toLowerCase() === "k" || e.key.toLowerCase() === "л") toggleClick();
-    else if (e.key.toLowerCase() === "o" || e.key.toLowerCase() === "щ") toggleCompare();
+    else if (e.code === "KeyL" || k === "l") $("#t-loop").click();
+    else if (e.code === "KeyK" || k === "k") toggleClick();
+    else if (e.code === "KeyO" || k === "o") toggleCompare();
     else if (/^[1-9]$/.test(e.key)) { const el = laneEls[+e.key - 1]; el?.querySelector(".ms.s").click(); }
   };
   update(0);
 }
 
 function exportMenu(player, data, lanes) {
-  const p = data.project;
   const stems = lanes.filter((l) => l.kind === "stem");
   const fmt = S.settings.export_format || "mp3";
   const current = () => {
@@ -699,15 +801,15 @@ function exportMenu(player, data, lanes) {
   };
   const without = (id) => Object.fromEntries(stems.filter((s) => s.id !== id).map((s) => [s.rel, 1]));
   const items = [
-    { label: "Як зараз чути", hint: "з урахуванням M/S і гучності", gains: current, name: "мій мікс" },
-    "Мінуси (без однієї партії)",
+    { label: t("Як зараз чути"), hint: t("з урахуванням M/S і гучності"), gains: current, name: t("мій мікс") },
+    t("Мінуси (без однієї партії)"),
     ...stems.filter((s) => !s.quiet).map((s) => {
-      const gen = STEMS[s.id]?.gen || s.title.toLowerCase();
-      return { label: `Без ${gen}`, gains: () => without(s.id), name: `без ${gen}` };
+      const label = STEMS[s.id]?.without ? t(STEMS[s.id].without) : `- ${s.title}`;
+      return { label, gains: () => without(s.id), name: label.toLowerCase() };
     }),
   ];
   openMenu($("#a-export"), (menu) => {
-    menu.innerHTML = `<div class="sub">Формат</div>
+    menu.innerHTML = `<div class="sub">${esc(t("Формат"))}</div>
       <div style="padding:2px 8px 8px"><div class="seg">${["mp3", "wav", "flac"].map((f) => `<button data-fmt="${f}" class="${f === fmt ? "on" : ""}">${f.toUpperCase()}</button>`).join("")}</div></div><hr>` +
       items.map((it, i) => typeof it === "string" ? `<div class="sub">${esc(it)}</div>` :
         `<button class="mi" data-i="${i}">${icon("download")}${esc(it.label)}${it.hint ? `<small>${esc(it.hint)}</small>` : ""}</button>`).join("");
@@ -721,28 +823,28 @@ function exportMenu(player, data, lanes) {
       const it = items[+b.dataset.i];
       closeMenu();
       const gains = it.gains();
-      if (!Object.keys(gains).length) { toast("Немає жодної ввімкненої доріжки", "", "err"); return; }
+      if (!Object.keys(gains).length) { toast(t("Немає жодної ввімкненої доріжки"), "", "err"); return; }
       const r = await api("export_mix", data.id, gains, it.name, S.settings.export_format || "mp3").catch((e) => ({ error: e.message }));
-      if (r.error) toast("Не вдалося почати експорт", r.error, "err");
-      else toast("Зводжу мікс…", r.name, "", null, 3000);
+      if (r.error) toast(t("Не вдалося почати експорт"), r.error, "err");
+      else toast(t("Зводжу мікс…"), r.name, "", null, 3000);
     }));
   });
 }
 
 function moreMenu(data) {
   openMenu($("#a-more"), (menu) => {
-    menu.innerHTML = `<button class="mi" data-a="folder">${icon("folder")}Відкрити папку пісні</button>
-      <button class="mi" data-a="delete" style="color:var(--err)">${icon("trash")}Видалити в Кошик</button>`;
+    menu.innerHTML = `<button class="mi" data-a="folder">${icon("folder")}${esc(t("Відкрити папку пісні"))}</button>
+      <button class="mi" data-a="delete" style="color:var(--err)">${icon("trash")}${esc(t("Видалити в Кошик"))}</button>`;
     $('[data-a="folder"]', menu).onclick = () => { closeMenu(); api("reveal", data.id, ""); };
     $('[data-a="delete"]', menu).onclick = async () => {
       closeMenu();
-      if (!(await confirmBox("Видалити пісню?", `«${data.project.title}» разом з усіма доріжками буде переміщено в Кошик Windows (звідти можна відновити).`, "Видалити", true))) return;
+      if (!(await confirmBox(t("Видалити пісню?"), t("«{title}» разом з усіма доріжками буде переміщено в Кошик Windows (звідти можна відновити).", { title: data.project.title }), t("Видалити"), true))) return;
       try {
         S.library = await api("delete_song", data.id);
         setView("home");
         renderAll();
-        toast("Переміщено в Кошик", data.project.title, "ok");
-      } catch (e) { toast("Не вдалося видалити", e.message, "err"); }
+        toast(t("Переміщено в Кошик"), data.project.title, "ok");
+      } catch (e) { toast(t("Не вдалося видалити"), e.message, "err"); }
     };
   });
 }
@@ -765,39 +867,108 @@ async function showTab(data, rel, title) {
     pre.className = "tabtext";
     pre.textContent = text;
     modal({
-      title: `Таби — ${title}`, body: pre, wide: true,
+      title: t("Таби — {name}", { name: title }), body: pre, wide: true,
       buttons: [
-        { label: "Копіювати", fn: async () => { await navigator.clipboard.writeText(text); toast("Скопійовано", "", "ok", null, 2000); return false; } },
-        { label: "Відкрити файл", fn: () => api("open_file", data.id, rel) },
-        { label: "Закрити", kind: "primary" },
+        { label: t("Копіювати"), fn: async () => { await navigator.clipboard.writeText(text); toast(t("Скопійовано"), "", "ok", null, 2000); return false; } },
+        { label: t("Відкрити файл"), fn: () => api("open_file", data.id, rel) },
+        { label: t("Закрити"), kind: "primary" },
       ],
     });
-  } catch (e) { toast("Не вдалося відкрити таби", e.message, "err"); }
+  } catch (e) { toast(t("Не вдалося відкрити таби"), e.message, "err"); }
+}
+
+// ------------------------------------------------------ зворотний зв'язок ---
+function showFeedback(kind = "bug", context = "") {
+  const body = document.createElement("div");
+  body.innerHTML = `
+    <div class="seg" id="fb-kind" style="margin-bottom:14px">
+      <button data-k="bug">${icon("bug")}${esc(t("Щось не працює"))}</button>
+      <button data-k="idea">${icon("lightbulb")}${esc(t("Ідея / побажання"))}</button>
+    </div>
+    <div class="field"><label>${esc(t("Коротко (заголовок)"))}</label><input id="fb-title" maxlength="120"></div>
+    <div class="field"><label id="fb-desc-label"></label><textarea id="fb-desc" rows="6"></textarea></div>
+    ${context ? `<div class="field"><label>${esc(t("Повідомлення про помилку"))}</label><div class="log small">${esc(context)}</div></div>` : ""}
+    <label class="toggle" style="padding:4px 0"><input type="checkbox" id="fb-tech" checked><span class="sw"></span>
+      <span><b>${esc(t("Додати технічні дані"))}</b><small>${esc(t("Версія, Windows, відеокарта й останні рядки журналу. Ім'я користувача й шляхи приховуються."))}</small></span></label>
+    <p class="note">${esc(t("Звіт відкриється на GitHub — там його побачить розробник і відповість. Потрібен безкоштовний акаунт GitHub. Немає акаунта? Натисніть «Скопіювати» й надішліть текст автору в месенджер."))}</p>
+    <details class="advanced"><summary>${esc(t("Що саме буде надіслано"))}</summary><div class="log small" id="fb-preview"></div></details>`;
+  let k = kind;
+  const setKind = (v) => {
+    k = v;
+    $$("#fb-kind button", body).forEach((b) => b.classList.toggle("on", b.dataset.k === v));
+    $("#fb-desc-label", body).textContent = v === "bug" ? t("Що сталося? Що ви робили перед цим?") : t("Що хочеться додати чи змінити?");
+  };
+  $$("#fb-kind button", body).forEach((b) => (b.onclick = () => { setKind(b.dataset.k); refresh(); }));
+  setKind(kind);
+  const collect = () => api("bug_report", k, $("#fb-title", body).value, $("#fb-desc", body).value, $("#fb-tech", body).checked, context);
+  let timer = null;
+  const refresh = () => { clearTimeout(timer); timer = setTimeout(async () => { try { $("#fb-preview", body).textContent = (await collect()).body; } catch (e) { /* ignore */ } }, 250); };
+  ["#fb-title", "#fb-desc"].forEach((sel) => ($(sel, body).oninput = refresh));
+  $("#fb-tech", body).onchange = refresh;
+  refresh();
+  const need = () => {
+    if (!$("#fb-desc", body).value.trim() && !context) { $("#fb-desc", body).focus(); toast(t("Опишіть, будь ласка, що сталося"), "", "err", null, 3000); return false; }
+    return true;
+  };
+  modal({
+    title: t("Повідомити про проблему"), body, wide: true,
+    buttons: [
+      { label: t("Скопіювати"), icon: "copy", fn: async () => {
+        if (!need()) return false;
+        const r = await collect();
+        await navigator.clipboard.writeText(`${r.title}\n\n${r.body}`);
+        toast(t("Скопійовано"), t("Тепер вставте текст у повідомлення автору."), "ok", null, 4000);
+        return false;
+      } },
+      { label: t("Відкрити GitHub і надіслати"), kind: "primary", icon: "external", fn: async () => {
+        if (!need()) return false;
+        const r = await collect();
+        await api("open_url", r.url);
+        toast(t("Відкрито в браузері"), t("Перевірте текст і натисніть «Submit new issue»."), "ok", null, 7000);
+      } },
+    ],
+  });
+  setTimeout(() => $("#fb-title", body)?.focus(), 50);
 }
 
 // ------------------------------------------------------------- settings ---
 function showSettings() {
   const s = S.settings;
   const info = S.runtime?.info;
+  const u = S.update || {};
   const body = document.createElement("div");
   body.innerHTML = `
-    <div class="field"><label>Папка бібліотеки (куди зберігаються розібрані пісні)</label>
-      <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">Змінити…</button></div></div>
-    <div class="field"><label>Обчислення</label>
-      <div class="seg" id="set-device">${[["auto", "Авто"], ["cuda", "Відеокарта"], ["cpu", "Процесор"]].map(([v, t]) => `<button data-v="${v}" class="${s.device === v ? "on" : ""}">${t}</button>`).join("")}</div></div>
-    <div class="card" style="padding:14px">
-      <h2 style="font-size:14px">${icon("cpu")} Компоненти</h2>
-      ${info ? `<dl class="info-grid">
-        <dt>Прискорення</dt><dd>${info.cuda ? esc(info.gpu_name) + " (CUDA)" : "Процесор"}</dd>
-        <dt>PyTorch</dt><dd>${esc(info.torch)}</dd><dt>Demucs</dt><dd>${esc(info.demucs)}</dd>
-        <dt>Встановлено</dt><dd>${esc(info.installed_at)}</dd><dt>Папка</dt><dd>${esc(S.runtime.home)}</dd></dl>` : "<p class='muted'>Не встановлено</p>"}
-      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
-        <button class="btn sm" id="set-reinstall">Перевстановити компоненти</button>
-        <button class="btn sm ghost" id="set-logs">Журнал програми</button>
+    <div class="field"><label>${esc(t("Мова"))}</label>
+      <div class="seg" id="set-lang">${[["auto", t("Як у Windows")], ...LANGS].map(([v, name]) => `<button data-v="${v}" class="${(s.language || "auto") === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
+    <div class="field"><label>${esc(t("Папка бібліотеки (куди зберігаються розібрані пісні)"))}</label>
+      <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">${esc(t("Змінити…"))}</button></div></div>
+    <div class="field"><label>${esc(t("Обчислення"))}</label>
+      <div class="seg" id="set-device">${[["auto", t("Авто")], ["cuda", t("Відеокарта")], ["cpu", t("Процесор")]].map(([v, name]) => `<button data-v="${v}" class="${s.device === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
+    <div class="card" style="padding:14px;margin-bottom:12px">
+      <h2 style="font-size:14px">${icon("refresh")} ${esc(t("Оновлення"))}</h2>
+      <label class="toggle" style="padding:2px 0 8px"><input type="checkbox" id="set-upd" ${s.check_updates !== false ? "checked" : ""}><span class="sw"></span>
+        <span><b>${esc(t("Перевіряти оновлення автоматично"))}</b><small>${esc(t("Раз на кілька годин програма дивиться на GitHub, чи вийшла нова версія. Нічого про вас не надсилається."))}</small></span></label>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <button class="btn sm" id="set-upd-check">${esc(t("Перевірити зараз"))}</button>
+        <span class="muted" id="set-upd-status" style="font-size:12.5px">${esc(updateStatusText(u))}</span>
       </div>
     </div>
-    <p class="muted" style="font-size:12px;margin:16px 0 0">StemDeck ${esc(S.data.version)} · поділ — Demucs (Meta AI), ноти — basic-pitch (Spotify)</p>`;
-  const m = modal({ title: "Налаштування", body, buttons: [{ label: "Готово", kind: "primary" }] });
+    <div class="card" style="padding:14px">
+      <h2 style="font-size:14px">${icon("cpu")} ${esc(t("Компоненти"))}</h2>
+      ${info ? `<dl class="info-grid">
+        <dt>${esc(t("Прискорення"))}</dt><dd>${info.cuda ? esc(info.gpu_name) + " (CUDA)" : esc(t("Процесор"))}</dd>
+        <dt>PyTorch</dt><dd>${esc(info.torch)}</dd><dt>Demucs</dt><dd>${esc(info.demucs)}</dd>
+        <dt>${esc(t("Встановлено"))}</dt><dd>${esc(info.installed_at)}</dd><dt>${esc(t("Папка"))}</dt><dd>${esc(S.runtime.home)}</dd></dl>` : `<p class='muted'>${esc(t("Не встановлено"))}</p>`}
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        <button class="btn sm" id="set-reinstall">${esc(t("Перевстановити компоненти"))}</button>
+        <button class="btn sm ghost" id="set-logs">${esc(t("Журнал програми"))}</button>
+        <button class="btn sm ghost" id="set-report">${icon("bug")}${esc(t("Повідомити про проблему"))}</button>
+      </div>
+    </div>
+    <p class="muted" style="font-size:12px;margin:16px 0 0">StemDeck ${esc(S.data.version)} · ${esc(t("поділ — Demucs (Meta AI), ноти — basic-pitch (Spotify)"))} ·
+      <a href="#" id="set-repo">github.com/${esc(S.data.repo)}</a></p>`;
+  const m = modal({ title: t("Налаштування"), body, buttons: [{ label: t("Готово"), kind: "primary" }] });
+  $$("#set-lang button", body).forEach((b) => (b.onclick = async () => { m.close(); await setLanguage(b.dataset.v); showSettings(); }));
   $("#set-lib-pick", body).onclick = async () => {
     const dir = await api("pick_library_dir");
     if (dir) { S.settings = await api("save_settings", { library_dir: dir }); $("#set-lib", body).value = S.settings.library_resolved; await reloadLibrary(); }
@@ -806,17 +977,35 @@ function showSettings() {
     S.settings = await api("save_settings", { device: b.dataset.v });
     $$("#set-device button", body).forEach((x) => x.classList.toggle("on", x === b));
   }));
+  $("#set-upd", body).onchange = async (e) => { S.settings = await api("save_settings", { check_updates: e.target.checked }); };
+  $("#set-upd-check", body).onclick = async () => {
+    $("#set-upd-status", body).textContent = t("Перевіряю…");
+    S.update = await api("update_check").catch((e) => ({ status: "error", error: e.message }));
+    S.bannerHidden = false;
+    if (S.settings.skipped_version) S.settings = await api("save_settings", { skipped_version: "" });
+    $("#set-upd-status", body).textContent = updateStatusText(S.update);
+    renderBanner();
+  };
   $("#set-logs", body).onclick = () => api("open_logs");
+  $("#set-report", body).onclick = () => { m.close(); showFeedback("bug"); };
+  $("#set-repo", body).onclick = (e) => { e.preventDefault(); api("open_url", `https://github.com/${S.data.repo}`); };
   $("#set-reinstall", body).onclick = async () => {
-    if (!(await confirmBox("Перевстановити компоненти?", "Поточні компоненти буде видалено й завантажено заново. Бібліотека пісень не зміниться.", "Перевстановити"))) return;
+    if (!(await confirmBox(t("Перевстановити компоненти?"), t("Поточні компоненти буде видалено й завантажено заново. Бібліотека пісень не зміниться."), t("Перевстановити")))) return;
     try {
       S.runtime = await api("runtime_remove");
       S.install = { running: false };
-      m.close();
       setView("setup");
       renderAll();
-    } catch (e) { toast("Не вдалося", e.message, "err"); }
+    } catch (e) { toast(t("Не вдалося"), e.message, "err"); }
   };
+}
+
+function updateStatusText(u) {
+  if (!u || !u.status || u.status === "idle") return t("Ще не перевірялось");
+  if (u.status === "checking") return t("Перевіряю…");
+  if (u.status === "none") return t("У вас остання версія ({v})", { v: u.current });
+  if (u.status === "error") return u.error || t("Не вдалося");
+  return t("Доступна нова версія {v}", { v: u.version });
 }
 
 async function reloadLibrary() {
@@ -832,19 +1021,20 @@ async function poll() {
   if (r.queue) { S.queue = r.queue; if (S.view === "job") rerenderMain = true; }
   if (r.library) S.library = r.library;
   if (r.install) { S.install = r.install; if (S.view === "setup") rerenderMain = true; }
+  if (r.update) S.update = r.update;
   for (const ev of r.events || []) {
     if (ev.type === "dropped") addFiles(ev.files);
     else if (ev.type === "runtime") {
       S.runtime = await api("runtime_status");
-      if (S.runtime.ready && S.view === "setup") { setView("home"); toast("Компоненти встановлено", "Можна розбирати треки!", "ok"); }
+      if (S.runtime.ready && S.view === "setup") { setView("home"); toast(t("Готово! Програму встановлено"), t("Перетягніть пісню у вікно, щоб почати."), "ok", null, 9000); }
       rerenderMain = true;
     } else if (ev.type === "job_done") {
       if (S.view === "job" && S.queue.find((j) => j.id === S.jobId)?.song_id === ev.song_id) { openSong(ev.song_id); rerenderMain = false; }
-      else toast(`Готово: ${ev.title}`, "Пісня з'явилась у бібліотеці", "ok", { label: "Відкрити", fn: () => openSong(ev.song_id) });
+      else toast(t("Готово: {title}", { title: ev.title }), t("Пісня з'явилась у бібліотеці"), "ok", { label: t("Відкрити"), fn: () => openSong(ev.song_id) });
     } else if (ev.type === "mix_done") {
-      toast("Мікс збережено", ev.name, "ok", { label: "Показати", fn: () => api("reveal_path", ev.path) }, 9000);
+      toast(t("Мікс збережено"), ev.name, "ok", { label: t("Показати"), fn: () => api("reveal_path", ev.path) }, 9000);
     } else if (ev.type === "mix_error") {
-      toast("Помилка експорту", ev.error, "err");
+      toast(t("Помилка експорту"), ev.error, "err");
     }
   }
   renderSidebar();
@@ -865,7 +1055,7 @@ function setupDnD() {
     depth = 0;
     overlay.hidden = true;
     // У режимі --serve (без pywebview) повних шляхів немає — підказуємо
-    if (!window.pywebview) toast("Перетягування працює лише у вікні програми", "", "err");
+    if (!window.pywebview) toast(t("Перетягування працює лише у вікні програми"), "", "err");
   });
 }
 
@@ -873,8 +1063,9 @@ function setupDnD() {
 async function start() {
   hydrateIcons();
   setupDnD();
-  $("#btn-add").onclick = () => (S.runtime?.ready ? pickFiles() : toast("Спершу встановіть компоненти", "", "err"));
+  $("#btn-add").onclick = () => (S.runtime?.ready ? pickFiles() : toast(t("Спершу встановіть компоненти"), "", "err"));
   $("#btn-settings").onclick = showSettings;
+  $("#btn-feedback").onclick = () => showFeedback("bug");
   $("#btn-clear-queue").onclick = async () => { await api("clear_finished"); await refreshQueue(); };
   $("#search").oninput = (e) => { S.search = e.target.value; renderSidebar(); };
   document.addEventListener("mousedown", () => closeMenu());
@@ -886,9 +1077,13 @@ async function start() {
   S.install = d.install || { running: false };
   S.library = d.library;
   S.queue = d.queue;
+  S.app = d.app || {};
+  S.update = d.update || {};
+  await loadLang(S.settings.lang);
   setView(S.runtime.ready ? "home" : "setup");
   renderAll();
   setInterval(poll, 500);
+  window.addEventListener("error", (e) => console.error(e.error || e.message));
 }
 
 let started = false;

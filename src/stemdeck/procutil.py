@@ -43,7 +43,7 @@ def reveal(path: Path) -> None:
 def move_to_recycle_bin(path: Path) -> None:
     """Видаляє в Кошик (можна відновити). Поза Windows — помилка, щоб нічого не стерти назавжди."""
     if not IS_WINDOWS:
-        raise OSError("Видалення в кошик підтримується лише у Windows")
+        raise OSError("Recycle bin is Windows-only")
     import ctypes
     from ctypes import wintypes
 
@@ -67,4 +67,4 @@ def move_to_recycle_bin(path: Path) -> None:
     )
     rc = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if rc != 0 or op.fAnyOperationsAborted:
-        raise OSError(f"Не вдалося перемістити в кошик (код {rc})")
+        raise OSError(f"SHFileOperation failed ({rc})")

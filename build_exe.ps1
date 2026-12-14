@@ -13,7 +13,7 @@ if ($LASTEXITCODE -ne 0) { throw "Не вдалося встановити за�
 
 if (-not (Test-Path "assets\stemdeck.ico")) { & .venv\Scripts\python.exe tools\make_icon.py }
 
-& .venv\Scripts\python.exe -m unittest discover -s tests -p "test_host.py"
+& .venv\Scripts\python.exe -m unittest tests.test_host tests.test_features
 if ($LASTEXITCODE -ne 0) { throw "Тести не пройшли" }
 
 # код рушія — без __pycache__
@@ -23,10 +23,13 @@ New-Item -ItemType Directory -Force $engineSrc | Out-Null
 Copy-Item "src\stemdeck_engine\*.py" $engineSrc
 
 $version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import stemdeck; print(stemdeck.__version__)").Trim()
+& .venv\Scripts\python.exe tools\version_info.py | Out-Null
 
 & .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name StemDeck `
     --icon "$PSScriptRoot\assets\stemdeck.ico" `
+    --version-file "$PSScriptRoot\build\version_info.txt" `
+    --noupx `
     --paths "$PSScriptRoot\src" `
     --add-data "$PSScriptRoot\src\stemdeck\ui;stemdeck\ui" `
     --add-data "$PSScriptRoot\src\stemdeck\runtime_requirements.txt;stemdeck" `

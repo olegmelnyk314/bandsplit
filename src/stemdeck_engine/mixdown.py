@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio
+from .i18n import tr
 from .protocol import emit
 
 
@@ -18,7 +19,7 @@ def run_mix(job: dict) -> None:
     sr = audio.SAMPLE_RATE
     items = [(rel, g) for rel, g in gains.items() if g > 0]
     if not items:
-        raise RuntimeError("Не вибрано жодної доріжки для зведення.")
+        raise RuntimeError(tr("Не вибрано жодної доріжки для зведення."))
     for i, (rel, gain) in enumerate(items):
         data, sr = audio.read_wav(song_dir / rel)
         total = data * gain if total is None else _add(total, data * gain)

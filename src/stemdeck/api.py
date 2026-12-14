@@ -11,16 +11,24 @@ import threading
 import webbrowser
 from pathlib import Path
 
-from . import __version__, jobs, library, paths, runtime
+from . import __version__, bugreport, i18n, jobs, library, paths, runtime, selfinstall, updater
+from .i18n import tr
 from .procutil import move_to_recycle_bin, open_path, reveal
 from .settings import Settings
 
 log = logging.getLogger(__name__)
 
-FILE_TYPES = (
-    "Аудіо та відео (*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif;*.wv;*.ape;*.mp4;*.mkv;*.webm;*.mov)",
-    "Усі файли (*.*)",
-)
+AUDIO_PATTERN = "*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.aiff;*.aif;*.wv;*.ape;*.mp4;*.mkv;*.webm;*.mov"
+
+
+# Що можна відкривати подвійним кліком із папки пісні. Папки пісень пересилають одне одному,
+# тож project.json — чужі дані: жодних .exe/.bat/.lnk, лише наші типи файлів.
+OPENABLE = {".rpp", ".mid", ".midi", ".txt", ".wav", ".flac", ".mp3", ".m4a", ".ogg"}
+MIX_DIRS = ("Мікси", "Миксы", "Mixes")
+
+
+def file_types() -> tuple[str, ...]:
+    return (f"{tr('Аудіо та відео')} ({AUDIO_PATTERN})", f"{tr('Усі файли')} (*.*)")
 
 
 def _result(fn):
@@ -46,6 +54,9 @@ class Api:
         self._install: runtime.Installer | None = None
         self._install_state: dict = {"running": False}
         self._queue = jobs.JobQueue(lambda: self._settings.library, self._push)
+        self._mixes = 0
+        self._status_cache: tuple[float, dict] | None = None
+        self._updater = updater.Updater(self._push, lambda: bool(self._settings.data.get("check_updates", True)))
 
     # ------------------------------------------------------------ службове ---
     def _push(self, ev: dict) -> None:
@@ -59,6 +70,19 @@ class Api:
         self._queue.shutdown()
         if self._install:
             self._install.cancel()
+
+    def busy(self) -> bool:
+        """Чи йде зараз щось, що не можна обірвати (обробка, експорт міксу, встановлення)."""
+        return self._queue.busy() or self._mixes > 0 or bool(self._install_state.get("running"))
+
+    def _status_cached(self) -> dict:
+        """runtime.status() запускає nvidia-smi — для звіту про помилку досить раз на хвилину."""
+        import time
+
+        now = time.monotonic()
+        if self._status_cache is None or now - self._status_cache[0] > 60:
+            self._status_cache = (now, runtime.status())
+        return self._status_cache[1]
 
     def _dropped(self, files: list[str]) -> None:
         self._push({"type": "dropped", "files": files})
@@ -76,6 +100,17 @@ class Api:
             "queue": self._queue.snapshot(),
             "media_base": self._media_base,
             "logs": str(paths.logs_dir()),
+            "app": self._app_info(),
+            "update": self._updater.state,
+            "repo": selfinstall.REPO,
+        }
+
+    def _app_info(self) -> dict:
+        return {
+            "frozen": selfinstall.frozen(),
+            "installed": selfinstall.is_installed(),
+            "running_installed": selfinstall.running_installed(),
+            "install_dir": str(selfinstall.install_dir()),
         }
 
     @_result
@@ -91,6 +126,8 @@ class Api:
             out["library"] = library.list_songs(self._settings.library)
         if self._install_state.get("running") or "install" in kinds:
             out["install"] = self._install_state
+        if "update" in kinds:
+            out["update"] = self._updater.state
         return out
 
     @_result
@@ -110,10 +147,10 @@ class Api:
         return runtime.status()
 
     @_result
-    def runtime_install(self, force_cpu: bool = False) -> dict:
+    def runtime_install(self, force_cpu: bool = False, desktop: bool = True) -> dict:
         if self._install_state.get("running"):
             return self._install_state
-        self._install_state = {"running": True, "step": 0, "total": 6, "label": "Підготовка…", "lines": [], "error": None}
+        self._install_state = {"running": True, "step": 0, "total": 7, "label": tr("Підготовка…"), "lines": [], "error": None}
 
         def emit(ev: dict) -> None:
             st = self._install_state
@@ -127,12 +164,21 @@ class Api:
             self._push({"type": "install"})
 
         def work() -> None:
+            # 1) сама програма: копія + ярлики (лише для exe, запущеного не зі встановленої копії)
+            if selfinstall.frozen() and not selfinstall.running_installed():
+                try:
+                    exe = selfinstall.install(desktop=desktop)
+                    emit({"line": tr("Програму встановлено: {path}", path=str(exe))})
+                except Exception as exc:  # noqa: BLE001 — ярлики не критичні, компоненти важливіші
+                    log.exception("Встановлення програми")
+                    emit({"line": f"! {exc}"})
+            # 2) компоненти ШІ
             self._install = runtime.Installer(emit, force_cpu=force_cpu)
             try:
                 info = self._install.run()
                 self._install_state.update(running=False, done=True, info=info)
             except runtime.InstallCancelled:
-                self._install_state.update(running=False, error="Встановлення скасовано.")
+                self._install_state.update(running=False, error=tr("Встановлення скасовано."))
             except Exception as exc:  # noqa: BLE001
                 log.exception("Встановлення компонентів")
                 self._install_state.update(running=False, error=str(exc))
@@ -152,15 +198,15 @@ class Api:
 
     @_result
     def runtime_remove(self) -> dict:
-        if self._queue.busy():
-            raise RuntimeError("Зачекайте завершення обробки.")
+        if self.busy():
+            raise RuntimeError(tr("Зачекайте завершення обробки."))
         runtime.remove_runtime()
         return runtime.status()
 
     # ------------------------------------------------------------- черга ---
     @_result
     def pick_files(self) -> list[str]:
-        result = self._window.create_file_dialog(allow_multiple=True, file_types=FILE_TYPES)
+        result = self._window.create_file_dialog(allow_multiple=True, file_types=file_types())
         return list(result or [])
 
     @_result
@@ -199,7 +245,7 @@ class Api:
         d = library.song_dir(self._settings.library, song_id)
         target = (d / rel).resolve() if rel else d
         if d.resolve() not in target.parents and target != d.resolve():
-            raise ValueError("Шлях поза папкою пісні")
+            raise ValueError(tr("Файл не знайдено"))
         reveal(target)
         return True
 
@@ -207,8 +253,8 @@ class Api:
     def open_file(self, song_id: str, rel: str) -> bool:
         d = library.song_dir(self._settings.library, song_id)
         target = (d / rel).resolve()
-        if d.resolve() not in target.parents or not target.is_file():
-            raise ValueError("Файл не знайдено")
+        if d.resolve() not in target.parents or not target.is_file() or target.suffix.lower() not in OPENABLE:
+            raise ValueError(tr("Файл не знайдено"))
         open_path(target)
         return True
 
@@ -217,7 +263,7 @@ class Api:
         d = library.song_dir(self._settings.library, song_id)
         target = (d / rel).resolve()
         if d.resolve() not in target.parents or target.suffix.lower() != ".txt":
-            raise ValueError("Файл недоступний")
+            raise ValueError(tr("Файл не знайдено"))
         return target.read_text(encoding="utf-8-sig")
 
     @_result
@@ -234,8 +280,12 @@ class Api:
         fmt = fmt if fmt in ("mp3", "wav", "flac") else "mp3"
         title = library.load_song(self._settings.library, song_id)["project"]["title"]
         name = library.safe_title(f"{title} — {label}") + f".{fmt}"
-        out = d / "Мікси" / name
+        # папка міксів не повинна залежати від того, яка мова зараз увімкнена
+        mix_dir = next((d / n for n in MIX_DIRS if (d / n).is_dir()), d / tr("Мікси"))
+        out = mix_dir / name
         clean = {str(k): float(v) for k, v in gains.items() if float(v) > 0}
+
+        self._mixes += 1
 
         def work() -> None:
             try:
@@ -244,6 +294,8 @@ class Api:
             except Exception as exc:  # noqa: BLE001
                 log.exception("Зведення")
                 self._push({"type": "mix_error", "error": str(exc)})
+            finally:
+                self._mixes -= 1
 
         threading.Thread(target=work, name="mix", daemon=True).start()
         return {"started": True, "name": name}
@@ -253,7 +305,7 @@ class Api:
         p = Path(path)
         lib = self._settings.library.resolve()
         if lib not in p.resolve().parents:
-            raise ValueError("Шлях поза бібліотекою")
+            raise ValueError(tr("Файл не знайдено"))
         reveal(p)
         return True
 
@@ -263,6 +315,54 @@ class Api:
         out = self._settings.update(data)
         self._push({"type": "library"})
         return out
+
+    @_result
+    def set_language(self, lang: str) -> dict:
+        out = self._settings.update({"language": lang})
+        i18n.set_lang(self._settings.lang)
+        return out
+
+    @_result
+    def install_app(self, desktop: bool = True) -> dict:
+        """Окремо від компонентів: встановити exe і ярлики (якщо компоненти вже є)."""
+        selfinstall.install(desktop=desktop)
+        return self._app_info()
+
+    # ------------------------------------------------------------ оновлення ---
+    @_result
+    def update_check(self) -> dict:
+        return self._updater.check()
+
+    @_result
+    def update_download(self) -> dict:
+        self._updater.download()
+        return self._updater.state
+
+    @_result
+    def update_apply(self) -> bool:
+        if self.busy():
+            raise RuntimeError(tr("Зачекайте завершення обробки."))
+        self._updater.apply()
+
+        def close() -> None:
+            import time
+
+            time.sleep(0.8)
+            self._shutdown()
+            if self._window is not None:
+                self._window.destroy()
+
+        threading.Thread(target=close, name="update-restart", daemon=True).start()
+        return True
+
+    @_result
+    def update_skip(self, version: str) -> dict:
+        return self._settings.update({"skipped_version": version})
+
+    # --------------------------------------------------------- зворотний зв'язок ---
+    @_result
+    def bug_report(self, kind: str, title: str, description: str, include_tech: bool = True, context: str = "") -> dict:
+        return bugreport.build(kind, title, description, include_tech, context, self._status_cached(), self._settings.lang)
 
     @_result
     def pick_library_dir(self) -> str | None:

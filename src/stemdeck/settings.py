@@ -18,7 +18,11 @@ DEFAULTS = {
     "device": "auto",
     "features": {"analysis": True, "drums_midi": True, "melody_midi": True, "tabs": True, "reaper": True},
     "export_format": "mp3",
+    "language": "auto",  # auto | uk | ru | en
+    "check_updates": True,
+    "skipped_version": "",
 }
+LANGUAGES = ("auto", "uk", "ru", "en")
 
 
 class Settings:
@@ -50,6 +54,12 @@ class Settings:
                 self.data[key] = value
             elif key == "library_dir" and isinstance(value, str):
                 self.data[key] = value
+            elif key == "language" and value in LANGUAGES:
+                self.data[key] = value
+            elif key == "check_updates":
+                self.data[key] = bool(value)
+            elif key == "skipped_version" and isinstance(value, str):
+                self.data[key] = value[:40]
 
     def update(self, incoming: dict) -> dict:
         with self._lock:
@@ -69,8 +79,20 @@ class Settings:
             lib = Path(override)
         else:
             lib = Path(self.data["library_dir"]) if self.data["library_dir"] else paths.default_library()
-        lib.mkdir(parents=True, exist_ok=True)
+        try:
+            lib.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            # флешка / мережевий диск відключені — не валимо програму, працюємо з типовою папкою
+            log.warning("Папка бібліотеки недоступна (%s), беру типову: %s", lib, exc)
+            lib = paths.default_library()
+            lib.mkdir(parents=True, exist_ok=True)
         return lib
 
+    @property
+    def lang(self) -> str:
+        from . import i18n
+
+        return i18n.resolve(self.data["language"])
+
     def public(self) -> dict:
-        return {**json.loads(json.dumps(self.data)), "library_resolved": str(self.library)}
+        return {**json.loads(json.dumps(self.data)), "library_resolved": str(self.library), "lang": self.lang}

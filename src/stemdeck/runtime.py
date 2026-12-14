@@ -21,7 +21,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import paths
+from . import i18n, paths
+from .i18n import N_, tr
 from .procutil import kill_tree, no_window
 
 log = logging.getLogger(__name__)
@@ -38,9 +39,18 @@ FLAVOR_TITLES = {
     "cu128": "NVIDIA CUDA 12.8",
     "cu126": "NVIDIA CUDA 12.6",
     "cu118": "NVIDIA CUDA 11.8",
-    "cpu": "процесор (CPU)",
+    "cpu": N_("процесор (CPU)"),
 }
-FLAVOR_SIZES = {"cu128": "≈ 3 ГБ", "cu126": "≈ 3 ГБ", "cu118": "≈ 3 ГБ", "cpu": "≈ 0.8 ГБ"}
+FLAVOR_DOWNLOAD_GB = {"cu128": 3.0, "cu126": 3.0, "cu118": 2.8, "cpu": 0.8}
+FLAVOR_DISK_GB = {"cu128": 7.0, "cu126": 7.0, "cu118": 6.5, "cpu": 2.5}  # з запасом на розпакування
+
+
+def size_text(gb: float) -> str:
+    return tr("≈ {n} ГБ", n=f"{gb:g}")
+
+
+CERT_ERROR = N_("Антивірус або мережа блокує завантаження (помилка сертифіката). Тимчасово вимкніть перевірку HTTPS в антивірусі й спробуйте ще раз.")
+NO_INTERNET = N_("Немає з'єднання з інтернетом (або його блокує антивірус чи фаєрвол). Перевірте інтернет і натисніть «Спробувати ще раз» — вже завантажене не пропаде.")
 
 
 class InstallCancelled(Exception):
@@ -55,7 +65,7 @@ class GpuInfo:
 
     @property
     def title(self) -> str:
-        return FLAVOR_TITLES[self.flavor]
+        return tr(FLAVOR_TITLES[self.flavor])
 
 
 def detect_gpu() -> GpuInfo:
@@ -128,6 +138,8 @@ def engine_env() -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         PYTHONPATH=str(paths.engine_src_dir()),
+        STEMDECK_LANG=i18n.lang(),
+        STEMDECK_I18N=str(i18n.i18n_dir()),
         PYTHONIOENCODING="utf-8",
         PYTHONUTF8="1",
         PYTHONUNBUFFERED="1",
@@ -148,6 +160,9 @@ def _uv_env() -> dict[str, str]:
         UV_PYTHON_PREFERENCE="only-managed",
         UV_HTTP_TIMEOUT="300",
         UV_NO_CONFIG="1",
+        # сертифікати зі сховища Windows: антивіруси з перевіркою HTTPS (Kaspersky, ESET, Avast)
+        # підставляють свій кореневий сертифікат, і без цього uv падає з «UnknownIssuer»
+        UV_SYSTEM_CERTS="1",
         NO_COLOR="1",
     )
     for var in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "CONDA_PREFIX"):
@@ -181,14 +196,17 @@ class Installer:
 
     # -- кроки --
     def run(self) -> dict:
+        size = size_text(FLAVOR_DOWNLOAD_GB[self.gpu.flavor])
         steps: list[tuple[str, Callable[[], None]]] = [
-            ("Завантаження інсталятора пакетів (uv)", self._get_uv),
+            (tr("Завантаження інсталятора пакетів"), self._get_uv),
             (f"Python {PYTHON_VERSION}", self._install_python),
-            ("Робоче середовище", self._make_env),
-            (f"PyTorch для: {self.gpu.title} ({FLAVOR_SIZES[self.gpu.flavor]}, найдовший крок)", self._install_torch),
+            (tr("Робоче середовище"), self._make_env),
+            (tr("PyTorch для: {gpu} ({size}, найдовший крок)", gpu=self.gpu.title, size=size), self._install_torch),
             ("Demucs, librosa, basic-pitch, ffmpeg", self._install_rest),
-            ("Перевірка", self._verify),
+            (tr("Перевірка"), self._verify),
+            (tr("Модель поділу (≈ 80 МБ)"), self._fetch_model),
         ]
+        self._preflight()
         stamp_path().unlink(missing_ok=True)
         self._total = len(steps)
         started = time.monotonic()
@@ -208,8 +226,27 @@ class Installer:
             **self._check_info,
         }
         stamp_path().write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
-        self._send(pct=100, label="Готово")
+        self._send(pct=100, label=tr("Готово"))
         return info
+
+    def _preflight(self) -> None:
+        """Перевірки до початку: місце на диску й інтернет — з людськими повідомленнями."""
+        need = FLAVOR_DISK_GB[self.gpu.flavor]
+        try:
+            free = shutil.disk_usage(paths.home()).free / 1024**3
+        except OSError:
+            free = need
+        if free < need:
+            raise RuntimeError(tr(
+                "Замало місця на диску: потрібно ≈ {need} ГБ, вільно {free} ГБ. Звільніть місце (наприклад, очистіть Завантаження або Кошик) і спробуйте ще раз.",
+                need=f"{need:g}", free=f"{free:.1f}",
+            ))
+        if not uv_exe().is_file():
+            try:
+                self._download_text(UV_URL + ".sha256")
+            except OSError as exc:
+                log.warning("Немає з'єднання: %s", exc)
+                raise RuntimeError(tr(NO_INTERNET)) from exc
 
     def _send(self, pct: float | None = None, line: str | None = None, label: str | None = None) -> None:
         overall = None if pct is None else (self._step + pct / 100) / self._total * 100
@@ -238,7 +275,7 @@ class Installer:
         digest = hashlib.sha256(zip_path.read_bytes()).hexdigest()
         if digest != expected:
             zip_path.unlink(missing_ok=True)
-            raise RuntimeError("Контрольна сума uv не збігається — завантаження пошкоджене, спробуйте ще раз.")
+            raise RuntimeError(tr("Завантажений файл пошкоджений — спробуйте ще раз."))
         with zipfile.ZipFile(zip_path) as zf:
             for member in zf.namelist():
                 if member.lower().endswith("uv.exe"):
@@ -246,7 +283,7 @@ class Installer:
                         shutil.copyfileobj(src, dst)
         zip_path.unlink(missing_ok=True)
         if not uv_exe().is_file():
-            raise RuntimeError("У архіві uv не знайдено uv.exe")
+            raise RuntimeError(tr("Завантажений файл пошкоджений — спробуйте ще раз."))
 
     def _install_python(self) -> None:
         self._uv(["python", "install", PYTHON_VERSION])
@@ -284,10 +321,31 @@ class Installer:
         )
         if proc.returncode != 0:
             tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
-            raise RuntimeError(f"Перевірка компонентів не пройшла:\n{tail}")
+            raise RuntimeError(tr("Перевірка компонентів не пройшла:") + "\n" + tail)
         self._check_info = json.loads(proc.stdout.strip().splitlines()[-1])
         if self.gpu.flavor != "cpu" and not self._check_info.get("cuda"):
-            self._send(line="Увага: CUDA недоступна, поділ працюватиме на процесорі.")
+            self._send(line=tr("Увага: відеокарта недоступна, поділ працюватиме на процесорі (повільніше)."))
+
+    def _fetch_model(self) -> None:
+        """Модель Demucs качаємо зараз, а не під час першої пісні: після «Готово» має працювати без інтернету."""
+        from .settings import Settings
+
+        model = Settings().data.get("model") or "htdemucs_6s"
+        proc = subprocess.run(
+            [str(env_python()), "-m", "stemdeck_engine", "fetch", model],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=engine_env(), timeout=1800, **no_window(),
+        )
+        self._check_cancel()
+        if proc.returncode != 0:
+            out = (proc.stdout + proc.stderr).strip()
+            log.error("Завантаження моделі: %s", out[-2000:])
+            text = out.lower()
+            if any(k in text for k in ("certificate", "ssl")):
+                raise RuntimeError(tr(CERT_ERROR))
+            if any(k in text for k in ("urlopen", "getaddrinfo", "connection", "timed out", "http error")):
+                raise RuntimeError(tr(NO_INTERNET))
+            raise RuntimeError(tr("Не вдалося завантажити модель — перевірте інтернет.") + "\n" + "\n".join(out.splitlines()[-4:]))
 
     # -- допоміжне --
     def _uv(self, args: list[str]) -> None:
@@ -313,7 +371,14 @@ class Installer:
             self._proc = None
         self._check_cancel()
         if code != 0:
-            raise RuntimeError("Помилка встановлення:\n" + "\n".join(tail[-8:]))
+            text = "\n".join(tail).lower()
+            if any(k in text for k in ("certificate", "unknownissuer", "invalid peer", "tls handshake")):
+                raise RuntimeError(tr(CERT_ERROR) + "\n\n" + "\n".join(tail[-3:]))
+            if any(k in text for k in ("error sending request", "dns error", "timed out", "connection", "network")):
+                raise RuntimeError(tr(NO_INTERNET) + "\n\n" + "\n".join(tail[-3:]))
+            if "no space" in text or "os error 112" in text:
+                raise RuntimeError(tr("Закінчилось місце на диску. Звільніть місце й натисніть «Спробувати ще раз»."))
+            raise RuntimeError(tr("Помилка встановлення:") + "\n" + "\n".join(tail[-8:]))
 
     def _download_text(self, url: str) -> str:
         req = urllib.request.Request(url, headers={"User-Agent": "StemDeck-installer"})
@@ -342,7 +407,10 @@ def status() -> dict:
     return {
         "ready": stamp is not None,
         "info": stamp,
-        "gpu": asdict(gpu) | {"title": gpu.title, "size": FLAVOR_SIZES[gpu.flavor]},
+        "gpu": asdict(gpu) | {
+            "title": gpu.title, "size": size_text(FLAVOR_DOWNLOAD_GB[gpu.flavor]),
+            "cpu_size": size_text(FLAVOR_DOWNLOAD_GB["cpu"]), "disk": size_text(FLAVOR_DISK_GB[gpu.flavor]),
+        },
         "home": str(paths.home()),
     }
 

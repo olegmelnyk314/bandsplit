@@ -7,6 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .i18n import tr
+
 SAMPLE_RATE = 44100
 
 _NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
@@ -28,12 +30,12 @@ def decode(path: Path, sr: int = SAMPLE_RATE) -> np.ndarray:
     proc = subprocess.run(cmd, capture_output=True, **_NO_WINDOW)
     if proc.returncode != 0 or not proc.stdout:
         err = proc.stderr.decode("utf-8", "replace").strip().splitlines()
-        reason = err[-1] if err else "невідома помилка"
-        raise RuntimeError(f"Не вдалося прочитати аудіо з файлу «{path.name}»: {reason}")
+        reason = err[-1] if err else tr("невідома помилка")
+        raise RuntimeError(tr("Не вдалося прочитати аудіо з файлу «{name}»: {reason}", name=path.name, reason=reason))
     data = np.frombuffer(proc.stdout, dtype=np.float32)
     data = data[: len(data) // 2 * 2].reshape(-1, 2).T.copy()
     if data.shape[1] < sr:  # коротше секунди — це майже напевно не пісня
-        raise RuntimeError("Файл занадто короткий (менше 1 секунди).")
+        raise RuntimeError(tr("Файл занадто короткий (менше 1 секунди)."))
     return data
 
 
@@ -62,11 +64,11 @@ def encode(src_wav: Path, dest: Path, bitrate: str = "320k") -> None:
         ".wav": ["-c:a", "pcm_s16le"],
     }.get(ext)
     if codec is None:
-        raise ValueError(f"Непідтримуваний формат: {ext}")
+        raise ValueError(tr("Непідтримуваний формат: {ext}", ext=ext))
     cmd = [ffmpeg_exe(), "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", str(src_wav), *codec, str(dest)]
     proc = subprocess.run(cmd, capture_output=True, **_NO_WINDOW)
     if proc.returncode != 0:
-        raise RuntimeError("Помилка кодування: " + proc.stderr.decode("utf-8", "replace").strip()[-300:])
+        raise RuntimeError(tr("Помилка кодування: ") + proc.stderr.decode("utf-8", "replace").strip()[-300:])
 
 
 def peaks(audio: np.ndarray, buckets: int = 1800) -> list[float]:

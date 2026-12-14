@@ -3,6 +3,7 @@
     python -m stemdeck_engine check                 → JSON з версіями та наявністю GPU
     python -m stemdeck_engine run  <job.json>       → повна обробка пісні, події у stdout
     python -m stemdeck_engine mix  <mix.json>       → зведення вибраних стемів у файл
+    python -m stemdeck_engine fetch <модель>        → завантажити модель поділу наперед
 """
 from __future__ import annotations
 
@@ -34,6 +35,14 @@ def _check() -> int:
     return 0
 
 
+def _fetch(name: str) -> int:
+    from demucs.pretrained import get_model
+
+    get_model(name)
+    print(json.dumps({"ok": True, "model": name}))
+    return 0
+
+
 def main(argv: list[str]) -> int:
     if not argv:
         print(__doc__)
@@ -42,6 +51,8 @@ def main(argv: list[str]) -> int:
     try:
         if cmd == "check":
             return _check()
+        if cmd == "fetch":
+            return _fetch(rest[0] if rest else "htdemucs_6s")
         if cmd == "run":
             from .pipeline import run_job
 
