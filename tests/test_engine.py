@@ -163,6 +163,39 @@ class ChordsAndSheetTests(unittest.TestCase):
         off, _ = sheet.best_offset([p - 4.3 for p in phrases], act)
         self.assertAlmostEqual(off, 4.3, delta=0.06)
 
+    def test_chord_shapes(self):
+        from bandsplit_engine import tabs
+
+        self.assertEqual(tabs.chord_shape("Am"), (None, 0, 2, 2, 1, 0))  # відкритий
+        self.assertEqual(tabs.chord_shape("F"), (1, 3, 3, 2, 1, 1))  # баре від 1-го ладу
+        self.assertEqual(tabs.chord_shape("A#"), (None, 1, 3, 3, 3, 1))  # B♭ — форма «A» нижче, ніж «E» з 6-го
+        self.assertEqual(tabs.chord_shape("Cm"), (None, 3, 5, 5, 4, 3))
+        text = "\n".join(tabs.chords_section([[0, 2, "Am"], [2, 4, "F"]], [i * 0.5 for i in range(16)], False))
+        self.assertIn("Am", text)
+        self.assertIn("| Am      | F       |", text)
+
+    def test_recognized_words_to_lines(self):
+        import numpy as np
+
+        from bandsplit_engine import asr
+
+        words = [(1.0, 1.3, "Hello"), (1.4, 1.8, "world."), (2.0, 2.2, "Again"), (5.0, 5.3, "new"), (5.4, 5.6, "line"),
+                 (30.0, 30.5, "Thanks")]  # останнє — у тиші, вигадане
+        act = np.zeros(int(40 / 0.05), dtype=np.float32)
+        act[int(0.9 / 0.05):int(6 / 0.05)] = 1
+        lines = asr._to_lines(asr._drop_unvoiced(words, act, 0.05))
+        self.assertEqual([ln["text"] for ln in lines], ["Hello world. Again", "new line"])
+        self.assertEqual(lines[0]["words"][2], [2.0, 2.2, 13])  # «Again» починається з 13-го символу
+
+    def test_chords_over_recognized_words(self):
+        from bandsplit_engine import sheet
+
+        line = {"t": 10.0, "e": 13.0, "text": "one two three four",
+                "words": [[10.0, 10.5, 0], [10.6, 11.2, 4], [11.3, 12.0, 8], [12.1, 13.0, 14]]}
+        out = sheet.build_words([line], [[8.0, 11.25, "Am"], [11.25, 20.0, "F"]], [], 14.0)
+        marks = next(ln for ln in out if ln["text"])["chords"]
+        self.assertEqual([(m["pos"], m["c"]) for m in marks], [(0, "Am"), (8, "F")])  # F — над «three»
+
     def test_chords_above_words(self):
         from bandsplit_engine import sheet
 

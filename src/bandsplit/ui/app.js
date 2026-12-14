@@ -17,9 +17,9 @@ const STEMS = {
 };
 const stemTitle = (id, fallback) => (STEMS[id] ? t(STEMS[id].title) : fallback || id);
 const MODELS = {
-  htdemucs_6s: { title: N_("6 інструментів"), desc: N_("Вокал, гітара, бас, клавішні, ударні та інше"), stems: ["vocals", "guitar", "bass", "piano", "drums", "other"], badge: N_("рекомендовано") },
-  htdemucs_ft: { title: N_("4 стеми — максимальна якість"), desc: N_("Вокал, бас, ударні, інше. Найчистіший поділ, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
-  htdemucs: { title: N_("4 стеми — швидко"), desc: N_("Вокал, бас, ударні, інше. Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs_6s: { title: N_("Усі інструменти — автоматично"), desc: N_("Сам знаходить, що звучить у пісні: вокал, гітара, бас, клавішні, ударні, інше. Яких немає — не показує"), stems: ["vocals", "guitar", "bass", "piano", "drums", "other"], badge: N_("рекомендовано") },
+  htdemucs_ft: { title: N_("Вокал, бас, ударні — максимальна якість"), desc: N_("Гітара й клавішні разом у «Інше». Найчистіший поділ, але в ~4 рази довше"), stems: ["vocals", "bass", "drums", "other"] },
+  htdemucs: { title: N_("Вокал, бас, ударні — швидко"), desc: N_("Гітара й клавішні разом у «Інше». Для швидкого чорнового розбору"), stems: ["vocals", "bass", "drums", "other"] },
 };
 const FEATURES = [
   ["analysis", N_("Темп, тональність і метроном"), N_("BPM, тональність, клік точно в такт пісні")],
@@ -523,7 +523,7 @@ function renderSong() {
           <span>${icon("clock")}${fmtDur(p.duration)}</span>
           ${p.bpm ? `<span title="${esc(t("Темп (оцінка)"))}">${icon("metronome")}${p.bpm} BPM</span>` : ""}
           ${key ? `<span id="m-key" title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}<b>${esc(key)}</b></span>` : ""}
-          <span title="${esc(t("Модель поділу"))}">${icon("sliders")}${esc(modelTitle)}</span>
+          <span title="${esc(t("Модель поділу"))}: ${esc(modelTitle)}">${icon("sliders")}${esc(t("Інструментів: {n}", { n: p.stems.length - absentStems(p).length }))}</span>
           <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${t("{n} с", { n: Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0)) })}</span>
         </div>
       </div>
@@ -540,8 +540,10 @@ function renderSong() {
       <div class="time" id="t-time">0:00.0 <small>/ ${fmtTime(p.duration)}</small></div>
       <div class="tgroup" title="${esc(t("Швидкість без зміни тону"))}">
         <label>${esc(t("Темп"))}</label>
-        <input type="range" id="t-speed" min="0.5" max="1.25" step="0.05" value="1" style="width:72px" title="${esc(t("Подвійний клік — 100%"))}">
+        <input type="range" id="t-speed" min="0.4" max="1.5" step="0.01" value="1" style="width:84px" title="${esc(t("Подвійний клік — 100%"))}">
         <span class="speed-val" id="t-speed-val">100%</span>
+        ${p.bpm ? `<input type="number" class="bpm-input" id="t-bpm" min="${Math.ceil(p.bpm * 0.4)}" max="${Math.floor(p.bpm * 1.5)}" step="1"
+          title="${esc(t("Свій темп: впишіть BPM — пісня підлаштується (оригінал ≈ {bpm})", { bpm: Math.round(p.bpm) }))}"><span class="bpm-unit">BPM</span>` : ""}
         <button class="tbtn" data-speed="0.5">50%</button><button class="tbtn" data-speed="0.75">75%</button>
       </div>
       <div class="tgroup">
@@ -628,7 +630,9 @@ function filesSection(data) {
       ${tabs.length ? tabs.map((tb) => `<div class="file-row"><i style="background:${STEMS[tb.stem]?.color}"></i>
         <div class="fn">${esc(stemTitle(tb.stem))}<small>${esc(tb.file)}</small></div>
         <button class="btn sm" data-tab="${esc(tb.file)}" data-title="${esc(stemTitle(tb.stem))}">${esc(t("Переглянути"))}</button></div>`).join("")
-        : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «6 інструментів»."))}</p>`}</div>
+        : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «Усі інструменти»."))}</p>`}
+      ${tabs.length && midi.length && (p.tabs_version || 1) < 2 ? `<div class="file-row"><div class="fn">${esc(t("Є новий, зручніший варіант табів"))}<small>${esc(t("акорди для початківців + ноти без стрибків по грифу"))}</small></div>
+        <button class="btn sm primary" id="a-tabs-upd">${icon("refresh")}${esc(t("Оновити таби"))}</button></div>` : ""}</div>
     ${p.reaper ? `<div class="card"><h2>${icon("daw")} REAPER</h2>
       <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.filter((s) => s.present !== false).length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
         <button class="btn sm" data-open="${esc(p.reaper)}">${icon("external")} ${esc(t("Відкрити"))}</button></div>
@@ -793,10 +797,13 @@ function bindSong(player, data, lanes) {
 
   // темп
   const speed = $("#t-speed");
+  const bpmIn = $("#t-bpm");
   const setSpeed = (v) => {
+    v = Math.max(0.4, Math.min(1.5, +v));
     speed.value = v;
     player.setRate(+v);
     $("#t-speed-val").textContent = Math.round(v * 100) + "%";
+    if (bpmIn && document.activeElement !== bpmIn) bpmIn.value = Math.round(p.bpm * v);
     setRangeFill(speed);
     $$("[data-speed]").forEach((b) => b.classList.toggle("on", +b.dataset.speed === +v));
     $("#t-speed-val").classList.toggle("muted", +v === 1);
@@ -804,6 +811,14 @@ function bindSong(player, data, lanes) {
   speed.oninput = () => setSpeed(+speed.value);
   speed.ondblclick = () => setSpeed(1);
   $$("[data-speed]").forEach((b) => (b.onclick = () => setSpeed(+b.dataset.speed)));
+  if (bpmIn) {
+    // свій BPM: швидкість = вписаний темп / темп пісні
+    const applyBpm = () => { const v = +bpmIn.value; if (v > 0) setSpeed(v / p.bpm); bpmIn.value = Math.round(p.bpm * +speed.value); };
+    bpmIn.onchange = applyBpm;
+    bpmIn.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") { applyBpm(); bpmIn.blur(); } e.stopPropagation(); };
+    bpmIn.onwheel = (e) => { e.preventDefault(); bpmIn.value = +bpmIn.value + (e.deltaY < 0 ? 1 : -1); applyBpm(); };
+    bpmIn.onfocus = () => bpmIn.select();
+  }
   setSpeed(1);
 
   const master = $("#t-master");
@@ -857,10 +872,20 @@ function bindSong(player, data, lanes) {
   $$("[data-reveal]").forEach((b) => (b.onclick = () => api("reveal", data.id, b.dataset.reveal)));
   $$("[data-open]").forEach((b) => (b.onclick = () => api("open_file", data.id, b.dataset.open).catch((e) => toast(t("Не вдалося відкрити файл"), e.message, "err"))));
   $$("[data-tab]").forEach((b) => (b.onclick = () => showTab(data, b.dataset.tab, b.dataset.title)));
+  $("#a-tabs-upd")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    const r = await api("sheet_make", data.id, null, null, false, null, true).catch((err) => ({ error: err.message }));
+    if (r.error) toast(t("Не вдалося"), r.error, "err");
+    else toast(t("Оновлюю таби…"), "", "", null, 3000);
+  });
 
   // клавіатура
   S.songKeys = (e) => {
-    if (S.view !== "song" || e.target.closest?.("input, textarea, select") || $("#modal-root").children.length) return;
+    if (S.view !== "song" || $("#modal-root").children.length) return;
+    const typing = e.target.closest?.("textarea, select, input:not([type=range]):not([type=checkbox]):not([type=radio])");
+    if (typing) return;
+    if (e.target.matches?.("input[type=range]") && e.code !== "Space") return; // стрілки — повзунку
+    if (e.code === "Space" && e.target.matches?.("button, input")) e.target.blur(); // щоб пробіл не «натиснув» кнопку ще раз
     const k = e.key.toLowerCase();
     if (e.code === "Space") { e.preventDefault(); player.toggle(); }
     else if (e.key === "ArrowLeft") player.seek(player.time() - 5);
@@ -1021,6 +1046,12 @@ function openMenu(anchor, build) {
   build(menu);
   anchor.parentElement.appendChild(menu);
   S.menu = menu;
+  // не виходити за межі області пісні (вона обрізає все, що вилазить)
+  const r = menu.getBoundingClientRect();
+  const box = (anchor.closest("main") || document.body).getBoundingClientRect();
+  const lo = Math.max(8, box.left + 8), hi = Math.min(innerWidth, box.right) - 8;
+  if (r.left < lo) menu.style.transform = `translateX(${lo - r.left}px)`;
+  else if (r.right > hi) menu.style.transform = `translateX(${hi - r.right}px)`;
   menu.addEventListener("mousedown", (e) => e.stopPropagation());
 }
 function closeMenu() { S.menu?.remove(); S.menu = null; }
@@ -1205,7 +1236,11 @@ async function poll() {
         S.player?.seek(tm);
         toast(t("Акорди й текст готові"), "", "ok", null, 3000);
       }
+    } else if (ev.type === "sheet_progress") {
+      sheetProgress(ev);
     } else if (ev.type === "sheet_error") {
+      const pr = $("#sheet-prog");
+      if (pr) pr.hidden = true;
       toast(t("Не вдалося розпізнати акорди / текст"), ev.error, "err");
     } else if (ev.type === "mix_error") {
       toast(t("Помилка експорту"), ev.error, "err");

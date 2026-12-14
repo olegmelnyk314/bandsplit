@@ -36,6 +36,7 @@ class Metronome {
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
     player.beforePlay = (t) => this.countIn(t);
+    player.onPause = () => this.stopCountIn();
     this.timer = setInterval(() => this._schedule(), 25);
   }
 
@@ -113,14 +114,23 @@ class Metronome {
     const p = this.period(t) / (this.player.rate || 1);
     const n = this.o.countIn * this.o.meter;
     const start = this.ctx.currentTime + 0.08;
+    this._countNodes = [];
     for (let k = 0; k < n; k++) {
       const level = k % this.o.meter === 0 && this.o.accent ? 0 : 1;
-      this.play(start + k * p, level);
+      this._countNodes.push(this.play(start + k * p, level));
       this.onBeat?.(level, start + k * p - this.ctx.currentTime, null);
     }
     // доріжки стартують рівно на наступну долю після відліку
     const wait = (start + n * p - this.ctx.currentTime - this.player.latency()) * 1000;
     return new Promise((r) => setTimeout(r, Math.max(0, wait)));
+  }
+
+  /** Пауза під час відліку — заглушити вже заплановані удари. */
+  stopCountIn() {
+    for (const g of this._countNodes || []) {
+      try { g.gain.cancelScheduledValues(0); g.gain.value = 0; g.disconnect(); } catch (e) { /* уже відзвучав */ }
+    }
+    this._countNodes = [];
   }
 
   /** Один удар. level: 0 — акцент, 1 — доля, 2 — дроблення. */
@@ -147,7 +157,7 @@ class Metronome {
       env.disconnect();
       env.connect(g2).connect(this.out);
       g2.gain.value = 3.5;
-      return;
+      return env;
     }
     const freqs = { wood: [1250, 950, 800], beep: [1760, 1320, 990], cowbell: [800, 560, 560] }[sound] || [1000, 800, 600];
     const dur = { wood: 0.05, beep: 0.07, cowbell: 0.18 }[sound] || 0.06;
@@ -164,11 +174,13 @@ class Metronome {
       o.stop(when + dur + 0.02);
     }
     env.gain.exponentialRampToValueAtTime(0.001, when + dur);
+    return env;
   }
 
   destroy() {
     clearInterval(this.timer);
-    if (this.player.beforePlay) this.player.beforePlay = null;
+    this.player.beforePlay = null;
+    this.player.onPause = null;
     try { this.out?.disconnect(); } catch (e) { /* вже від'єднано */ }
   }
 }

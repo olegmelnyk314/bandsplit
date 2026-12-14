@@ -15,6 +15,7 @@ from pathlib import Path
 import numpy as np
 
 from . import audio, chords
+from .i18n import tr
 from .protocol import emit, log
 
 FRAME = 0.05  # с, крок кривої «чи звучить голос»
@@ -158,29 +159,74 @@ def chord_at(chord_list: list[list], t: float) -> str | None:
     return None
 
 
+def _bar(beats: list[float]) -> float:
+    return (float(np.median(np.diff(beats))) * 4) if len(beats) > 8 else 2.0
+
+
+def _instrumental(out: list[dict], chord_list: list[list], a: float, b: float, bar: float) -> None:
+    """Програш між рядками тексту — рядок лише з акордами (по 8 у рядку)."""
+    names = [c for c in chord_list if c[1] > a + 0.1 and c[0] < b - 0.1]
+    if not names or b - a < bar * 1.5:
+        return
+    seq, marks, pos = [], [], 0
+    for c in names:
+        if seq and seq[-1] == c[2]:
+            continue
+        seq.append(c[2])
+        marks.append({"pos": pos, "c": c[2], "t": round(max(a, c[0]), 2)})
+        pos += len(c[2]) + 3
+    for k in range(0, len(marks), 8):
+        part = marks[k:k + 8]
+        base = part[0]["pos"]
+        out.append({"t": part[0]["t"], "e": round(min(b, (marks[k + 8]["t"] if k + 8 < len(marks) else b)), 2),
+                    "text": "", "inst": True, "chords": [{**m, "pos": m["pos"] - base} for m in part]})
+
+
+def _place_words(text: str, words: list[list], chord_list: list[list], carry: str | None) -> list[dict]:
+    """Акорди над словами за точним часом кожного слова (з розпізнавання)."""
+    t0, t1 = words[0][0], words[-1][1]
+    marks: list[dict] = []
+    for a, _, name in chord_list:
+        if not (t0 - 0.25 <= a < t1 - 0.15):
+            continue
+        # слово, яке звучить (або щойно почалося) в момент зміни акорду
+        idx = max((i for i, w in enumerate(words) if w[0] <= a + 0.15), default=0)
+        wpos = words[idx][2]
+        if marks and marks[-1]["pos"] >= wpos:
+            wpos = marks[-1]["pos"] + len(marks[-1]["c"]) + 1
+            if wpos > len(text):
+                continue
+        marks.append({"pos": wpos, "c": name, "t": round(a, 2)})
+    if carry and (not marks or marks[0]["pos"] > 0):
+        marks.insert(0, {"pos": 0, "c": carry, "t": round(t0, 2)})
+    return marks
+
+
+def build_words(lines: list[dict], chord_list: list[list], beats: list[float], duration: float) -> list[dict]:
+    """Як build(), але для рядків із розпізнавання, де відомий час кожного слова."""
+    bar = _bar(beats)
+    out: list[dict] = []
+    prev_end = 0.0
+    for ln in lines:
+        if not ln.get("words"):
+            continue
+        _instrumental(out, chord_list, prev_end, ln["t"], bar)
+        out.append({"t": ln["t"], "e": ln["e"], "text": ln["text"],
+                    "chords": _place_words(ln["text"], ln["words"], chord_list, chord_at(chord_list, ln["t"] + 0.05))})
+        prev_end = ln["e"]
+    _instrumental(out, chord_list, prev_end, duration, bar)
+    return out
+
+
 def build(lines: list[tuple[float, str]], chord_list: list[list], act: np.ndarray, beats: list[float],
           duration: float, offset: float) -> list[dict]:
     """Рядки листа: {"t", "e", "text", "chords": [{"pos","c","t"}]} + інструментальні рядки лише з акордами."""
     shifted = [(t + offset, txt) for t, txt in lines if 0 <= t + offset < duration]
-    bar = (float(np.median(np.diff(beats))) * 4) if len(beats) > 8 else 2.0
+    bar = _bar(beats)
     out: list[dict] = []
 
     def instrumental(a: float, b: float) -> None:
-        names = [c for c in chord_list if c[1] > a + 0.1 and c[0] < b - 0.1]
-        if not names or b - a < bar * 1.5:
-            return
-        seq, marks, pos = [], [], 0
-        for c in names:
-            if seq and seq[-1] == c[2]:
-                continue
-            seq.append(c[2])
-            marks.append({"pos": pos, "c": c[2], "t": round(max(a, c[0]), 2)})
-            pos += len(c[2]) + 3
-        for k in range(0, len(marks), 8):  # довгі програші — по 8 акордів у рядку
-            part = marks[k:k + 8]
-            base = part[0]["pos"]
-            out.append({"t": part[0]["t"], "e": round(min(b, (marks[k + 8]["t"] if k + 8 < len(marks) else b)), 2),
-                        "text": "", "inst": True, "chords": [{**m, "pos": m["pos"] - base} for m in part]})
+        _instrumental(out, chord_list, a, b, bar)
 
     prev_end = 0.0
     for i, (t, txt) in enumerate(shifted):
@@ -220,12 +266,17 @@ def run_sheet(job: dict) -> None:
     song_dir = Path(job["song_dir"])
     project = _project(song_dir)
     duration = float(project.get("duration") or 0)
-    if job.get("recompute") or not project.get("chords"):
+    fresh = job.get("recompute") or not project.get("chords")
+    if fresh:
         emit("progress", stage="chords", pct=10)
         project["chords"] = compute_chords(song_dir, project)
         log(f"Акордів: {len(project['chords'])}")
+    if fresh or job.get("tabs"):
+        rebuild_tabs(song_dir, project)
     lyr = job.get("lyrics")
-    if lyr and (lyr.get("synced") or lyr.get("plain")):
+    if job.get("asr"):
+        _sheet_from_asr(song_dir, project, job, duration)
+    elif lyr and (lyr.get("synced") or lyr.get("plain")):
         emit("progress", stage="lyrics", pct=60)
         lines = parse_lrc(lyr.get("synced") or "")
         act = vocal_activity(song_dir, project)
@@ -246,7 +297,78 @@ def run_sheet(job: dict) -> None:
         project["artist"] = lyr.get("artist") or project.get("artist", "")
         project["track"] = lyr.get("track") or project.get("track", "")
         log(f"Текст: {len(sheet['lines'])} рядків, зсув {offset:+.2f} с")
+    _save_project(song_dir, project)
+    emit("done", chords=len(project["chords"]), sheet=project.get("sheet"))
+
+
+def rebuild_tabs(song_dir: Path, project: dict) -> None:
+    """Перебудовує таби з уже готових MIDI (новий алгоритм, акорди зверху) — без повторного розбору."""
+    from . import tabs
+    from .notes import read_midi
+    from .pipeline import _title
+
+    beats = project.get("beats") or []
+    bpm = float(project.get("bpm") or 120.0)
+    made = []
+    for name, tunings, mono in (("bass", tabs.BASS_TUNINGS, True), ("guitar", tabs.GUITAR_TUNINGS, False)):
+        entry = next((m for m in project.get("midi", []) if m.get("stem") == name), None)
+        if not entry or not (song_dir / entry["file"]).is_file():
+            continue
+        notes = read_midi(song_dir / entry["file"])
+        text = tabs.render(notes, bpm, beats, tunings, f"{project.get('title', '')} — {_title(name)}", mono,
+                           project.get("chords"), chords.uses_flats(project.get("key")))
+        rel = f"tabs/{name}.txt"
+        (song_dir / "tabs").mkdir(exist_ok=True)
+        (song_dir / rel).write_text(text, encoding="utf-8-sig")
+        made.append({"stem": name, "file": rel})
+    if made:
+        project["tabs"] = made
+        project["tabs_version"] = tabs.VERSION
+        log(f"Таби оновлено: {', '.join(m['stem'] for m in made)}")
+
+
+def _save_project(song_dir: Path, project: dict) -> None:
     tmp = song_dir / "project.json.tmp"
     tmp.write_text(json.dumps(project, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(song_dir / "project.json")
-    emit("done", chords=len(project["chords"]), sheet=project.get("sheet"))
+
+
+def _sheet_from_asr(song_dir: Path, project: dict, job: dict, duration: float) -> None:
+    """Слова розпізнаються з доріжки вокалу (Whisper); результат кешується в words.json."""
+    from . import asr
+
+    lang = "en" if job["asr"] == "en" else "multi"
+    cache = song_dir / "words.json"
+    words = None
+    if cache.is_file() and not job.get("reasr"):
+        try:
+            data = json.loads(cache.read_text(encoding="utf-8"))
+            words = data["words"] if data.get("lang") == lang else None
+        except (OSError, ValueError, KeyError):
+            words = None
+    if words is None:
+        st = next((s for s in project.get("stems", []) if s.get("id") == "vocals"), None)
+        if not st or not (song_dir / st["file"]).is_file():
+            raise RuntimeError(tr("У цій пісні немає доріжки вокалу — нема з чого розпізнавати слова."))
+        data, sr = audio.read_wav(song_dir / st["file"])
+        vocals = _mono(data)
+        act = vocal_activity(song_dir, project)
+
+        def progress(stage: str, pct: float) -> None:
+            if stage == "download":
+                emit("progress", stage="asr_model", pct=round(pct, 1))
+            else:
+                emit("progress", stage="asr", pct=round(pct, 1))
+
+        words = asr.transcribe(vocals, sr, act, FRAME, lang, progress)
+        cache.write_text(json.dumps({"lang": lang, "words": words}, ensure_ascii=False), encoding="utf-8")
+    lines = asr.to_lines(words)
+    if not lines:
+        raise RuntimeError(tr("Слів не розпізнано — схоже, у пісні немає співу або він дуже тихий."))
+    sheet = {"source": {"asr": lang}, "offset": 0.0, "quality": None, "synced": True,
+             "lines": build_words(lines, project["chords"], project.get("beats") or [], duration)}
+    (song_dir / "sheet.json").write_text(json.dumps(sheet, ensure_ascii=False, indent=1), encoding="utf-8")
+    (song_dir / "lyrics_chords.txt").write_text(
+        to_text(project.get("title") or "song", sheet["lines"], chords.uses_flats(project.get("key"))), encoding="utf-8-sig")
+    project["sheet"] = "sheet.json"
+    log(f"Розпізнано рядків: {len(lines)}")

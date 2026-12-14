@@ -216,17 +216,19 @@ def run_job(job: dict) -> None:
     # 7. Таби
     if "tabs" in stages:
         prog.start("tabs")
-        from . import tabs
+        from . import chords, tabs
 
         tab_bpm = bpm or 120.0
         for name, tunings, mono in (("bass", tabs.BASS_TUNINGS, True), ("guitar", tabs.GUITAR_TUNINGS, False)):
             if name not in midi_notes:
                 continue
-            text = tabs.render(midi_notes[name], tab_bpm, beats, tunings, f"{project['title']} — {_title(name)}", mono)
+            text = tabs.render(midi_notes[name], tab_bpm, beats, tunings, f"{project['title']} — {_title(name)}", mono,
+                               project.get("chords"), chords.uses_flats(project.get("key")))
             rel = f"tabs/{name}.txt"
             (song_dir / "tabs").mkdir(exist_ok=True)
             (song_dir / rel).write_text(text, encoding="utf-8-sig")
             project["tabs"].append({"stem": name, "file": rel})
+            project["tabs_version"] = tabs.VERSION
 
     # 8. REAPER
     if "reaper" in stages:

@@ -34,6 +34,9 @@ PYTHON_VERSION = "3.12"
 TORCH_VERSION = "2.7.1"
 TORCH_INDEX = "https://download.pytorch.org/whl/{flavor}"
 BASIC_PITCH = "basic-pitch==0.4.0"
+# Розпізнавання слів (Whisper) — ставиться лише за потреби, коли людина вперше натисне «Розпізнати слова»
+WHISPER_PKGS = ["openai-whisper==20250625", "tiktoken>=0.7", "more-itertools>=10"]
+WHISPER_MODELS = {"en": ("small.en.pt", 461), "multi": ("small.pt", 461)}  # файл, МБ
 
 FLAVOR_TITLES = {
     "cu128": "NVIDIA CUDA 12.8",
@@ -399,6 +402,35 @@ class Installer:
                 done += len(chunk)
                 if total:
                     self._send(pct=done / total * 100)
+
+
+def whisper_status(lang: str) -> dict:
+    """Чи є вже пакет і модель розпізнавання (щоб чесно сказати, що доведеться завантажити)."""
+    name, mb = WHISPER_MODELS["en" if lang == "en" else "multi"]
+    pkg = any((env_dir() / "Lib" / "site-packages").glob("openai_whisper-*.dist-info")) if env_dir().is_dir() else False
+    model = (models_dir() / "whisper" / name).is_file()
+    return {"package": pkg, "model": model, "download_mb": (0 if model else mb) + (0 if pkg else 2)}
+
+
+def ensure_whisper() -> None:
+    """Доставляє пакет Whisper у вже встановлене середовище (кілька МБ; torch уже є)."""
+    if whisper_status("en")["package"]:
+        return
+    if not uv_exe().is_file() or not env_python().is_file():
+        raise RuntimeError(tr("Спершу встановіть компоненти програми."))
+    cmd = [str(uv_exe()), "pip", "install", "--python", str(env_python()), *WHISPER_PKGS]
+    log.info("uv: %s", subprocess.list2cmdline(cmd))
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          env=_uv_env(), timeout=900, **no_window())
+    if proc.returncode != 0:
+        tail = (proc.stdout + proc.stderr).strip()[-400:]
+        log.error("uv whisper: %s", tail)
+        low = tail.lower()
+        if any(k in low for k in ("certificate", "unknownissuer")):
+            raise RuntimeError(tr(CERT_ERROR))
+        if any(k in low for k in ("error sending request", "dns error", "timed out", "connection", "network")):
+            raise RuntimeError(tr(NO_INTERNET))
+        raise RuntimeError(tr("Помилка встановлення:") + "\n" + tail)
 
 
 def status() -> dict:

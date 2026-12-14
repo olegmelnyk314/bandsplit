@@ -55,6 +55,7 @@ function sheetCardHtml(p) {
       <span class="sheet-src" id="sheet-src"></span>
       <div class="sheet-actions">
         <button class="btn sm" id="sh-find">${icon("search")}${esc(t("Знайти текст"))}</button>
+        <button class="btn sm" id="sh-asr" title="${esc(t("Для пісень, яких немає в базі: слова розпізнаються з доріжки вокалу"))}">${icon("sparkle")}${esc(t("Розпізнати слова"))}</button>
         <span class="sheet-offset" id="sh-offset-box" hidden>
           <button class="btn sm ghost" id="sh-earlier" title="${esc(t("Текст раніше на 0.5 с"))}">−0.5 ${esc(t("с"))}</button>
           <span class="mono" id="sh-offset"></span>
@@ -63,6 +64,7 @@ function sheetCardHtml(p) {
         <button class="btn sm ghost" id="sh-links" title="${esc(t("Точні таби й акорди від людей — на сайтах"))}">${icon("external")}${esc(t("Таби на сайтах"))}</button>
       </div>
     </div>
+    <div class="sheet-prog" id="sheet-prog" hidden><span id="sheet-prog-text"></span><div class="bar"><i id="sheet-prog-bar"></i></div></div>
     <div class="sheet-body" id="sheet-body"><p class="note">${esc(t("Завантаження…"))}</p></div>
   </div>`;
 }
@@ -126,9 +128,10 @@ function bindSheet(player, data, metro) {
   };
   const showSource = () => {
     const src = sheet?.source;
-    $("#sheet-src").textContent = src?.track ? `${src.artist} — ${src.track} · LRCLIB` : "";
+    $("#sheet-src").textContent = src?.asr ? t("розпізнано з вокалу — слова можуть бути з помилками")
+      : src?.track ? `${src.artist} — ${src.track} · LRCLIB` : "";
     const box = $("#sh-offset-box");
-    box.hidden = !sheet?.synced;
+    box.hidden = !sheet?.synced || !!src?.asr; // у розпізнаного тексту час кожного слова вже точний
     if (sheet?.synced) $("#sh-offset").textContent = `${sheet.offset > 0 ? "+" : ""}${(+sheet.offset).toFixed(1)} ${t("с")}`;
   };
 
@@ -142,10 +145,12 @@ function bindSheet(player, data, metro) {
   const run = async (args, msg) => {
     const r = await api("sheet_make", data.id, ...args).catch((e) => ({ error: e.message }));
     if (r.error) toast(t("Не вдалося"), r.error, "err");
-    else if (r.started) toast(msg, t("Це займе до хвилини."), "", null, 4000);
+    else if (r.started) toast(msg, args[3] ? "" : t("Це займе до хвилини."), "", null, 4000);
   };
   $("#a-chords")?.addEventListener("click", () => run([null, null, true], t("Розпізнаю акорди…")));
-  $("#sh-find").onclick = () => lyricsSearch(data, (id) => run([id, null, false], t("Розставляю акорди над текстом…")));
+  const asr = () => asrDialog(data, (lang) => run([null, null, false, lang], t("Розпізнаю слова…")));
+  $("#sh-find").onclick = () => lyricsSearch(data, (id) => run([id, null, false], t("Розставляю акорди над текстом…")), asr);
+  $("#sh-asr").onclick = asr;
   $("#sh-earlier").onclick = () => run([null, (sheet?.offset || 0) - 0.5, false], t("Зсуваю текст…"));
   $("#sh-later").onclick = () => run([null, (sheet?.offset || 0) + 0.5, false], t("Зсуваю текст…"));
   $("#sh-links").onclick = (e) => {
@@ -196,7 +201,7 @@ function bindSheet(player, data, metro) {
 }
 
 /** Вікно пошуку тексту в LRCLIB. onPick(id) — вибрано варіант. */
-async function lyricsSearch(data, onPick) {
+async function lyricsSearch(data, onPick, onAsr) {
   const p = data.project;
   const { close } = modal({
     title: t("Знайти текст пісні"),
@@ -204,8 +209,10 @@ async function lyricsSearch(data, onPick) {
     body: `<p class="muted" style="margin:0 0 10px">${esc(t("Пошук у відкритій базі текстів LRCLIB. Відправляється лише рядок пошуку."))}</p>
       <div class="lyr-search"><input id="lyr-q" spellcheck="false" placeholder="${esc(t("Виконавець і назва пісні"))}">
       <button class="btn primary" id="lyr-go">${icon("search")}${esc(t("Шукати"))}</button></div>
-      <div id="lyr-res" class="lyr-res"><p class="note">${esc(t("Шукаю…"))}</p></div>`,
+      <div id="lyr-res" class="lyr-res"><p class="note">${esc(t("Шукаю…"))}</p></div>
+      <p class="muted lyr-asr">${esc(t("Немає в базі (наприклад, ваша власна пісня)?"))} <a href="#" id="lyr-asr">${esc(t("Розпізнати слова з вокалу"))}</a></p>`,
   });
+  $("#lyr-asr").onclick = (e) => { e.preventDefault(); close(); onAsr(); };
   const q = $("#lyr-q"), res = $("#lyr-res");
   const fmt = (s) => (s ? fmtTime(s, false) : "");
   const go = async (query) => {
@@ -231,4 +238,41 @@ async function lyricsSearch(data, onPick) {
   q.onkeydown = (e) => { if (e.key === "Enter") go(q.value); };
   go("");
   setTimeout(() => q.focus(), 50);
+}
+
+/** Підтвердження розпізнавання слів: мова й чесний розмір завантаження. */
+async function asrDialog(data, onGo) {
+  const [en, multi] = await Promise.all([api("asr_status", "en"), api("asr_status", "multi")]).catch(() => [{}, {}]);
+  const size = (st) => (st.download_mb ? t("завантажиться ≈ {mb} МБ, один раз", { mb: st.download_mb }) : t("вже завантажено"));
+  let lang = "en";
+  const { root } = modal({
+    title: t("Розпізнати слова з вокалу"),
+    body: `<p class="muted" style="margin:0 0 12px">${esc(t("Програма прослухає доріжку вокалу й запише слова з часом кожного слова — акорди стануть точно над ними. Усе працює на вашому комп'ютері, пісня нікуди не відправляється."))}</p>
+      <div class="asr-langs">
+        <label class="asr-lang"><input type="radio" name="asr-lang" value="en" checked><div><b>${esc(t("Англійська"))}</b><small>${esc(t("найточніше для англійських пісень"))} · ${esc(size(en))}</small></div></label>
+        <label class="asr-lang"><input type="radio" name="asr-lang" value="multi"><div><b>${esc(t("Інша мова (українська, російська…)"))}</b><small>${esc(t("мову визначить сама, але помилок більше"))} · ${esc(size(multi))}</small></div></label>
+      </div>
+      <p class="note">${esc(t("Розпізнавання — приблизне: у співі, особливо з гітарним дисторшном, частина слів буде з помилками. Займає 1–3 хвилини (з відеокартою NVIDIA — швидше)."))}</p>`,
+    buttons: [
+      { label: t("Скасувати"), kind: "ghost" },
+      { label: t("Розпізнати"), kind: "primary", icon: "sparkle", fn: () => onGo(lang) },
+    ],
+  });
+  $$("input[name=asr-lang]", root).forEach((r) => (r.onchange = () => (lang = r.value)));
+}
+
+/** Прогрес розпізнавання слів у картці листа. */
+function sheetProgress(ev) {
+  const box = $("#sheet-prog");
+  if (!box || S.song?.id !== ev.song_id) return;
+  const labels = {
+    asr_setup: t("Готую розпізнавання…"),
+    asr_model: t("Завантажую модель розпізнавання (один раз)…"),
+    asr: t("Розпізнаю слова…"),
+    chords: t("Розпізнаю акорди…"),
+    lyrics: t("Розставляю акорди над текстом…"),
+  };
+  box.hidden = false;
+  $("#sheet-prog-text").textContent = `${labels[ev.stage] || ""}${ev.pct != null ? ` ${Math.round(ev.pct)}%` : ""}`;
+  $("#sheet-prog-bar").style.width = `${ev.pct ?? 5}%`;
 }

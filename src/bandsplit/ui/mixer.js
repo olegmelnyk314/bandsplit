@@ -99,10 +99,12 @@ class StemPlayer {
     if (t >= this.duration - 0.05) t = 0;
     this.lanes.forEach((l) => { l.el.currentTime = t; l.el.playbackRate = this.rate; });
     this.playing = true;
+    const token = (this._playToken = (this._playToken || 0) + 1);
     if (this.beforePlay) {
       this._emit();
       await this.beforePlay(t);
-      if (!this.playing) return; // натиснули стоп під час відліку
+      // натиснули стоп під час відліку (або стоп і знову пуск — тоді діє новий відлік)
+      if (!this.playing || token !== this._playToken) return;
     }
     try {
       await Promise.all(this.lanes.map((l) => l.el.play()));
@@ -115,6 +117,8 @@ class StemPlayer {
 
   pause(toStart = false) {
     this.playing = false;
+    this._playToken = (this._playToken || 0) + 1;
+    this.onPause?.();
     this.lanes.forEach((l) => l.el.pause());
     cancelAnimationFrame(this._raf);
     if (toStart) this.seek(this.loop.on ? this.loop.a : 0);

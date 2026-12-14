@@ -325,7 +325,7 @@ class Api:
 
     @_result
     def sheet_make(self, song_id: str, lrclib_id: int | None = None, offset: float | None = None,
-                   recompute: bool = False) -> dict:
+                   recompute: bool = False, asr: str | None = None, tabs: bool = False) -> dict:
         """У фоні: акорди (якщо ще немає) + лист з текстом. lrclib_id — новий текст з бази;
         без нього — переробити з уже завантаженим текстом (наприклад, з іншим зсувом)."""
         d = library.song_dir(self._settings.library, song_id)
@@ -344,13 +344,25 @@ class Api:
                 lyr = json.loads(lyr_file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 lyr = None
-        job = {"song_dir": str(d), "recompute": bool(recompute), "lyrics": lyr,
+        if not lrclib_id and not asr:  # переробити лист, зроблений розпізнаванням, — тим самим способом
+            try:
+                asr = json.loads((d / "sheet.json").read_text(encoding="utf-8")).get("source", {}).get("asr")
+            except (OSError, ValueError, AttributeError):
+                asr = None
+        if asr:  # розпізнати слова з доріжки вокалу замість тексту з бази
+            lyr = None
+        job = {"song_dir": str(d), "recompute": bool(recompute), "lyrics": lyr, "tabs": bool(tabs),
+               "asr": ("en" if asr == "en" else "multi") if asr else None,
                "offset": None if offset is None else max(-60.0, min(60.0, float(offset)))}
         self._sheets.add(song_id)
 
         def work() -> None:
             try:
-                jobs.run_sheet(job)
+                if job["asr"]:
+                    self._push({"type": "sheet_progress", "song_id": song_id, "stage": "asr_setup", "pct": None})
+                    runtime.ensure_whisper()
+                jobs.run_sheet(job, lambda stage, pct: self._push(
+                    {"type": "sheet_progress", "song_id": song_id, "stage": stage, "pct": pct}))
                 self._push({"type": "sheet_done", "song_id": song_id})
             except Exception as exc:  # noqa: BLE001
                 log.exception("Акорди / текст")
@@ -360,6 +372,10 @@ class Api:
 
         threading.Thread(target=work, name="sheet", daemon=True).start()
         return {"started": True}
+
+    @_result
+    def asr_status(self, lang: str = "en") -> dict:
+        return runtime.whisper_status(lang)
 
     @_result
     def save_song_prefs(self, song_id: str, prefs: dict) -> dict:

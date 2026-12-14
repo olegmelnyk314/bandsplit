@@ -44,6 +44,7 @@ GUITAR_TUNINGS = (
     Tuning(N_("Гітара, D standard (D G C F A D)"), (38, 43, 48, 53, 57, 62), 22),
 )
 
+VERSION = 2  # 2 — простий варіант з акордами, чистка нот, позиційна аплікатура
 STEPS_PER_BEAT = 4
 BEATS_PER_BAR = 4
 STEPS_PER_BAR = STEPS_PER_BEAT * BEATS_PER_BAR
@@ -119,6 +120,18 @@ def _drop_overtones(pitches: list[int]) -> list[int]:
     return keep
 
 
+MIN_DUR = 0.07  # с; коротші ноти — здебільшого клацання медіатора й просочування з інших доріжок
+
+
+def clean_notes(notes: list[Note], mono: bool) -> list[Note]:
+    """Прибирає короткі й тихі ноти (найчастіше — помилки розпізнавання)."""
+    if not notes:
+        return notes
+    vel = sorted(n.velocity for n in notes)
+    floor = vel[int(len(vel) * (0.15 if mono else 0.3))]
+    return [n for n in notes if n.end - n.start >= MIN_DUR and n.velocity >= floor]
+
+
 def to_grid(notes: list[Note], to_step, mono: bool) -> dict[int, list[int]]:
     """Розкладає ноти по шістнадцятих: {номер кроку: [висоти від нижчої]}."""
     grid: dict[int, list[tuple[int, int]]] = {}
@@ -156,7 +169,8 @@ def _shape_cost(placed: dict[int, int], dropped: int) -> float:
     if fretted:
         span = max(fretted) - min(fretted)
         cost += max(0, span - MAX_SPAN) * 6.0 + span * 0.3
-        cost += sum(fretted) / len(fretted) * 0.04  # трохи віддаємо перевагу нижнім позиціям
+        cost += sum(fretted) / len(fretted) * 0.15  # віддаємо перевагу нижнім позиціям
+        cost += sum(max(0, f - 12) for f in fretted) * 0.5  # вище 12-го ладу — лише якщо інакше ніяк
     return cost
 
 
@@ -189,7 +203,8 @@ def _move_cost(a: dict[int, int], b: dict[int, int]) -> float:
     if ha is None or hb is None:
         return 0.0  # відкриті струни/паузи — рука вільна
     jump = abs(ha - hb)
-    return jump * 0.8 + (2.0 if jump > 5 else 0.0)
+    # рука тримає позицію: дрібні зсуви дешеві, стрибки по грифу — дорогі
+    return 0.0 if jump <= 1 else jump * 1.5 + (4.0 if jump > 4 else 0.0)
 
 
 def assign_frets(events: list[list[int]], tuning: Tuning) -> list[dict[int, int]]:
@@ -216,9 +231,90 @@ def assign_frets(events: list[list[int]], tuning: Tuning) -> list[dict[int, int]
     return [layers[k][j][1] for k, j in enumerate(path)]
 
 
+# ------------------------------------------------------- простий варіант ---
+# відкриті акорди, які знає кожен початківець: струни від 6-ї (низька E) до 1-ї; None — не грати
+OPEN_SHAPES = {
+    "C": (None, 3, 2, 0, 1, 0), "D": (None, None, 0, 2, 3, 2), "E": (0, 2, 2, 1, 0, 0), "G": (3, 2, 0, 0, 0, 3),
+    "A": (None, 0, 2, 2, 2, 0), "Am": (None, 0, 2, 2, 1, 0), "Dm": (None, None, 0, 2, 3, 1), "Em": (0, 2, 2, 0, 0, 0),
+}
+
+
+def chord_shape(name: str) -> tuple[int | None, ...]:
+    """Аплікатура акорду в стандартному строї: відкрита або баре (форма E чи A — що нижче на грифі)."""
+    if name in OPEN_SHAPES:
+        return OPEN_SHAPES[name]
+    minor = name.endswith("m")
+    root = NOTE_NAMES.index(name[:-1] if minor else name)
+    fe, fa = (root - 4) % 12 or 12, (root - 9) % 12 or 12
+    if fe <= fa:
+        return (fe, fe + 2, fe + 2, fe + (0 if minor else 1), fe, fe)
+    return (None, fa, fa + 2, fa + 2, fa + (1 if minor else 2), fa)
+
+
+def _spell(name: str, flats: bool) -> str:
+    if not flats or "#" not in name:
+        return name
+    flat = {"C#": "Db", "D#": "Eb", "F#": "Gb", "G#": "Ab", "A#": "Bb"}
+    root = name[:2]
+    return flat.get(root, root) + name[2:]
+
+
+def chords_section(chord_list: list[list], beats: list[float], flats: bool, meter: int = BEATS_PER_BAR) -> list[str]:
+    """Блок «Простий варіант»: як затискати кожен акорд + акорди по тактах."""
+    if not chord_list:
+        return []
+    names: list[str] = []
+    for c in chord_list:
+        if c[2] not in names:
+            names.append(c[2])
+    out = [tr("ПРОСТИЙ ВАРІАНТ — АКОРДИ (для початківців: грайте їх рівним боєм, по 4 удари на такт)"),
+           tr("Аплікатури — для звичайного строю (E A D G B E); x — струну не грати."), ""]
+    # аплікатури: по 8 акордів у рядку, кожен — стовпчик ладів
+    labels = ["e", "B", "G", "D", "A", "E"]
+    for k in range(0, len(names), 8):
+        part = names[k:k + 8]
+        shapes = [chord_shape(n) for n in part]
+        width = [max(len(_spell(n, flats)), 3) + 2 for n in part]
+        out.append("   " + "".join(f"{_spell(n, flats):<{w}}" for n, w in zip(part, width)).rstrip())
+        for r, string in enumerate(range(5, -1, -1)):
+            row = f"{labels[r]} |"
+            for sh, w in zip(shapes, width):
+                f = sh[string]
+                row += f"-{'x' if f is None else f}".ljust(w, "-")
+            out.append(row + "|")
+        out.append("")
+    # акорди по тактах
+    if len(beats) > 8:
+        starts = beats[::meter]
+        bars = []
+        for i, a in enumerate(starts):
+            b = starts[i + 1] if i + 1 < len(starts) else a + (beats[-1] - beats[-2]) * meter
+            seq: list[str] = []
+            beat = (b - a) / meter
+            cover: dict[str, float] = {}
+            for c in chord_list:
+                ov = min(c[1], b) - max(c[0], a)
+                if ov > 0:
+                    cover[c[2]] = cover.get(c[2], 0.0) + ov
+            # для початківця: лише акорди, що звучать хоча б долю, і не більше двох на такт
+            keep = sorted((n for n, d in cover.items() if d >= beat * 0.9), key=lambda n: -cover[n])[:2]
+            for c in chord_list:
+                if c[2] in keep and min(c[1], b) - max(c[0], a) > 0 and c[2] not in seq:
+                    seq.append(c[2])
+            bars.append(" ".join(_spell(n, flats) for n in seq) or "%")
+    else:
+        bars = [_spell(c[2], flats) for c in chord_list]
+    out.append(tr("Акорди по тактах:"))
+    for i in range(0, len(bars), 8):
+        out.append(f"{i + 1:>4}  | " + " | ".join(f"{b:<7}" for b in bars[i:i + 8]) + " |")
+    out += ["", tr("ТОЧНИЙ ВАРІАНТ — НОТИ (автоматично; перевіряйте на слух)"), ""]
+    return out
+
+
 # ---------------------------------------------------------------- рендер ---
 def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tuning, ...], title: str,
-           mono: bool) -> str:
+           mono: bool, chord_list: list[list] | None = None, flats: bool = False) -> str:
+    notes = clean_notes(notes, mono)
     tuning = choose_tuning(notes, tunings)
     header = [
         f"{title}",
@@ -227,6 +323,8 @@ def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tun
         tr("Автоматична чернетка: перевіряйте на слух і правте під себе."),
         "",
     ]
+    if not mono and chord_list:
+        header += chords_section(chord_list, beats, flats)
     if not notes or bpm <= 0:
         return "\n".join(header + [tr("(нот не знайдено)"), ""])
 

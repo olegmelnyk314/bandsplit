@@ -120,6 +120,7 @@ def _clean(raw: dict, fallback_title: str) -> dict:
         "midi": [{"stem": _text(m.get("stem"), 24), "file": r, "notes": int(_num(m.get("notes")) or 0)}
                  for m in items("midi") if (r := _rel(m.get("file")))],
         "tabs": [{"stem": _text(tb.get("stem"), 24), "file": r} for tb in items("tabs") if (r := _rel(tb.get("file")))],
+        "tabs_version": _int(raw.get("tabs_version"), 1, 99, 1),
         "reaper": _rel(raw.get("reaper")),
         "artist": _text(raw.get("artist")),
         "track": _text(raw.get("track")),

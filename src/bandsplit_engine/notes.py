@@ -52,3 +52,11 @@ def make_monophonic(notes: list[Note], min_len: float = 0.06) -> list[Note]:
             result[-1] = Note(prev.start, n.start, prev.pitch, prev.velocity)
         result.append(n)
     return [n for n in result if n.end - n.start >= min_len]
+
+
+def read_midi(path: Path) -> list[Note]:
+    import pretty_midi
+
+    pm = pretty_midi.PrettyMIDI(str(path))
+    out = [Note(float(n.start), float(n.end), int(n.pitch), int(n.velocity)) for inst in pm.instruments for n in inst.notes]
+    return sorted(out, key=lambda n: (n.start, n.pitch))
