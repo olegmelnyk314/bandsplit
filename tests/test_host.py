@@ -9,9 +9,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from stemdeck import library  # noqa: E402
-from stemdeck.server import MEDIA_SLICE, MediaServer  # noqa: E402
-from stemdeck.settings import Settings  # noqa: E402
+from bandsplit import library  # noqa: E402
+from bandsplit.server import MEDIA_SLICE, MediaServer  # noqa: E402
+from bandsplit.settings import Settings  # noqa: E402
 
 
 class ServerTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class LibraryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             song = Path(d) / "S"
             song.mkdir()
-            (song / "project.json").write_text(json.dumps({"app": "stemdeck", "title": "S", "stems": [{"id": "bass"}]}), encoding="utf-8")
+            (song / "project.json").write_text(json.dumps({"app": "bandsplit", "title": "S", "stems": [{"id": "bass"}]}), encoding="utf-8")
             (Path(d) / "junk").mkdir()
             songs = library.list_songs(Path(d))
             self.assertEqual([s["id"] for s in songs], ["S"])

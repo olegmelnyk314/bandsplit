@@ -1,9 +1,9 @@
 """Командний рядок рушія. Запускається хостом у середовищі з torch:
 
-    python -m stemdeck_engine check                 → JSON з версіями та наявністю GPU
-    python -m stemdeck_engine run  <job.json>       → повна обробка пісні, події у stdout
-    python -m stemdeck_engine mix  <mix.json>       → зведення вибраних стемів у файл
-    python -m stemdeck_engine fetch <модель>        → завантажити модель поділу наперед
+    python -m bandsplit_engine check                 → JSON з версіями та наявністю GPU
+    python -m bandsplit_engine run  <job.json>       → повна обробка пісні, події у stdout
+    python -m bandsplit_engine mix  <mix.json>       → зведення вибраних стемів у файл
+    python -m bandsplit_engine fetch <модель>        → завантажити модель поділу наперед
 """
 from __future__ import annotations
 
@@ -39,6 +39,10 @@ def _fetch(name: str) -> int:
     from demucs.pretrained import get_model
 
     get_model(name)
+    if name == "htdemucs_6s":
+        from .separate import BASS_MODEL
+
+        get_model(BASS_MODEL)
     print(json.dumps({"ok": True, "model": name}))
     return 0
 

@@ -10,6 +10,10 @@ from .i18n import tr
 
 STEM_ORDER = ("vocals", "guitar", "bass", "piano", "drums", "other")
 
+# Бас із «6 інструментів» помітно гірший (SDR 11.4), ніж у спеціалізованої моделі з набору
+# htdemucs_ft (12.0): у ній менше бочки й гітари. Її окрема частина для баса — ≈ 80 МБ.
+BASS_MODEL = "d12395a8"
+
 MODELS = {
     "htdemucs_6s": "6 інструментів: вокал, гітара, бас, клавішні, ударні, інше",
     "htdemucs_ft": "4 стеми, найкраща якість (повільніше)",
@@ -37,6 +41,7 @@ def separate(
     on_status: Callable[[str], None],
     shifts: int = 1,
     cpu_fallback: bool = False,
+    refine_bass: bool = True,
 ) -> tuple[dict[str, np.ndarray], str]:
     """audio: (2, n) float32 44.1 кГц. Повертає ({назва стему: (2, n)}, пристрій, на якому вийшло).
 
@@ -51,8 +56,15 @@ def separate(
     on_status(tr("Завантаження моделі…"))
     model = get_model(model_name)
     model.eval()
+    bass_model = None
+    if refine_bass and model_name == "htdemucs_6s":
+        try:
+            bass_model = get_model(BASS_MODEL)
+            bass_model.eval()
+        except Exception as exc:  # немає інтернету тощо — лишаємо бас з основної моделі
+            on_status(tr("Покращений бас недоступний ({err}) — продовжую без нього", err=str(exc)[:120]))
     n_models = len(model.models) if isinstance(model, BagOfModels) else 1
-    expected_passes = n_models * max(1, shifts)
+    expected_passes = (n_models + (1 if bass_model is not None else 0)) * max(1, shifts)
 
     # Demucs звітує прогрес через tqdm — підміняємо його своєю обгорткою.
     state = {"pass": 0}
@@ -74,11 +86,13 @@ def separate(
         wav = torch.from_numpy(audio)
         ref = wav.mean(0)
         mean, std = ref.mean(), ref.std() + 1e-8
-        def run(dev: str):
-            state["pass"] = 0
+        def run(dev: str, m=None):
+            m = m or model
+            if m is model:
+                state["pass"] = 0
             with torch.no_grad():
                 return apply_model(
-                    model, ((wav - mean) / std)[None], device=dev, shifts=shifts,
+                    m, ((wav - mean) / std)[None], device=dev, shifts=shifts,
                     split=True, overlap=0.25, progress=True, num_workers=0,
                 )[0]
 
@@ -93,12 +107,28 @@ def separate(
             on_status(tr("Пам'яті відеокарти замало — продовжую на процесорі (повільніше)…"))
             out = run("cpu")
         out = out * std + mean
+        better_bass = None
+        if bass_model is not None:
+            on_status(tr("Уточнення баса…"))
+            try:
+                better_bass = run(device, bass_model)[bass_model.sources.index("bass")] * std + mean
+            except (RuntimeError, MemoryError) as exc:
+                if device == "cuda" and _is_oom(exc):
+                    bass_model.cpu()
+                    torch.cuda.empty_cache()
+                    better_bass = run("cpu", bass_model)[bass_model.sources.index("bass")] * std + mean
+                else:
+                    raise
     finally:
         demucs_apply.tqdm = original_tqdm
         if device == "cuda":
             torch.cuda.empty_cache()
 
     stems = {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
+    if better_bass is not None and "bass" in stems:
+        # різницю (просочування бочки й гітари, яке сиділо в басі) не переносимо в «Інше»:
+        # інакше в пісні без «іншого» ця доріжка раптом стає чутною
+        stems["bass"] = better_bass.cpu().numpy().astype(np.float32)
     # Спільне масштабування, щоб жоден стем не кліпував і баланс між ними зберігся.
     peak = max(float(np.abs(s).max()) for s in stems.values())
     if peak > 0.99:

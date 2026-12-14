@@ -21,7 +21,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ---------------------------------------------------------------------------
-Third-party components downloaded by StemDeck on first run (not bundled):
+Third-party components downloaded by BandSplit on first run (not bundled):
   - Demucs (Meta AI) — MIT License
   - PyTorch — BSD-style License
   - basic-pitch (Spotify) — Apache License 2.0

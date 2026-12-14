@@ -1,4 +1,4 @@
-﻿# Збирає dist\StemDeck.exe (один файл, без консолі).
+﻿# Збирає dist\BandSplit.exe (один файл, без консолі).
 # Запуск:  powershell -ExecutionPolicy Bypass -File build_exe.ps1
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -11,7 +11,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
 & .venv\Scripts\python.exe -m pip install -r requirements-dev.txt --quiet
 if ($LASTEXITCODE -ne 0) { throw "Не вдалося встановити залежності збірки" }
 
-if (-not (Test-Path "assets\stemdeck.ico")) { & .venv\Scripts\python.exe tools\make_icon.py }
+if (-not (Test-Path "assets\bandsplit.ico")) { & .venv\Scripts\python.exe tools\make_icon.py }
 
 & .venv\Scripts\python.exe -m unittest tests.test_host tests.test_features
 if ($LASTEXITCODE -ne 0) { throw "Тести не пройшли" }
@@ -20,25 +20,25 @@ if ($LASTEXITCODE -ne 0) { throw "Тести не пройшли" }
 $engineSrc = "build\engine_src"
 if (Test-Path $engineSrc) { Remove-Item $engineSrc -Recurse -Force }
 New-Item -ItemType Directory -Force $engineSrc | Out-Null
-Copy-Item "src\stemdeck_engine\*.py" $engineSrc
+Copy-Item "src\bandsplit_engine\*.py" $engineSrc
 
-$version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import stemdeck; print(stemdeck.__version__)").Trim()
+$version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import bandsplit; print(bandsplit.__version__)").Trim()
 & .venv\Scripts\python.exe tools\version_info.py | Out-Null
 
 & .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed `
-    --name StemDeck `
-    --icon "$PSScriptRoot\assets\stemdeck.ico" `
+    --name BandSplit `
+    --icon "$PSScriptRoot\assets\bandsplit.ico" `
     --version-file "$PSScriptRoot\build\version_info.txt" `
     --noupx `
     --paths "$PSScriptRoot\src" `
-    --add-data "$PSScriptRoot\src\stemdeck\ui;stemdeck\ui" `
-    --add-data "$PSScriptRoot\src\stemdeck\runtime_requirements.txt;stemdeck" `
-    --add-data "$PSScriptRoot\build\engine_src;engine\stemdeck_engine" `
-    --exclude-module stemdeck_engine `
+    --add-data "$PSScriptRoot\src\bandsplit\ui;bandsplit\ui" `
+    --add-data "$PSScriptRoot\src\bandsplit\runtime_requirements.txt;bandsplit" `
+    --add-data "$PSScriptRoot\build\engine_src;engine\bandsplit_engine" `
+    --exclude-module bandsplit_engine `
     --exclude-module tkinter `
     --distpath dist --workpath build --specpath build `
     tools\entry.py
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller завершився з помилкою" }
 
-$exe = Get-Item "dist\StemDeck.exe"
+$exe = Get-Item "dist\BandSplit.exe"
 Write-Host ("Готово: {0} ({1:N1} МБ), версія {2}" -f $exe.FullName, ($exe.Length / 1MB), $version)

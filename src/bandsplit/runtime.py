@@ -138,8 +138,8 @@ def engine_env() -> dict[str, str]:
     env = os.environ.copy()
     env.update(
         PYTHONPATH=str(paths.engine_src_dir()),
-        STEMDECK_LANG=i18n.lang(),
-        STEMDECK_I18N=str(i18n.i18n_dir()),
+        BANDSPLIT_LANG=i18n.lang(),
+        BANDSPLIT_I18N=str(i18n.i18n_dir()),
         PYTHONIOENCODING="utf-8",
         PYTHONUTF8="1",
         PYTHONUNBUFFERED="1",
@@ -204,7 +204,7 @@ class Installer:
             (tr("PyTorch для: {gpu} ({size}, найдовший крок)", gpu=self.gpu.title, size=size), self._install_torch),
             ("Demucs, librosa, basic-pitch, ffmpeg", self._install_rest),
             (tr("Перевірка"), self._verify),
-            (tr("Модель поділу (≈ 80 МБ)"), self._fetch_model),
+            (tr("Моделі поділу (≈ 160 МБ)"), self._fetch_model),
         ]
         self._preflight()
         stamp_path().unlink(missing_ok=True)
@@ -315,7 +315,7 @@ class Installer:
 
     def _verify(self) -> None:
         proc = subprocess.run(
-            [str(env_python()), "-m", "stemdeck_engine", "check"],
+            [str(env_python()), "-m", "bandsplit_engine", "check"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=engine_env(), timeout=300, **no_window(),
         )
@@ -332,7 +332,7 @@ class Installer:
 
         model = Settings().data.get("model") or "htdemucs_6s"
         proc = subprocess.run(
-            [str(env_python()), "-m", "stemdeck_engine", "fetch", model],
+            [str(env_python()), "-m", "bandsplit_engine", "fetch", model],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=engine_env(), timeout=1800, **no_window(),
         )
@@ -381,12 +381,12 @@ class Installer:
             raise RuntimeError(tr("Помилка встановлення:") + "\n" + "\n".join(tail[-8:]))
 
     def _download_text(self, url: str) -> str:
-        req = urllib.request.Request(url, headers={"User-Agent": "StemDeck-installer"})
+        req = urllib.request.Request(url, headers={"User-Agent": "BandSplit-installer"})
         with urllib.request.urlopen(req, timeout=60) as resp:
             return resp.read().decode("utf-8", "replace")
 
     def _download(self, url: str, dest: Path) -> None:
-        req = urllib.request.Request(url, headers={"User-Agent": "StemDeck-installer"})
+        req = urllib.request.Request(url, headers={"User-Agent": "BandSplit-installer"})
         with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0

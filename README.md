@@ -1,8 +1,10 @@
-<p align="center"><img src="assets/stemdeck.png" width="96" alt=""></p>
+<p align="center"><img src="assets/bandsplit.png" width="96" alt=""></p>
 
-<h1 align="center">StemDeck</h1>
+<h1 align="center">BandSplit</h1>
 
 <p align="center">Розбирає пісню на інструменти — вокал, гітару, бас, клавішні, ударні — і дає одразу з ними працювати: слухати окремо, вчити партію на повільному темпі, забрати ноти й відкрити все в REAPER.</p>
+
+<p align="center"><sub>Раніше програма називалась StemDeck.</sub></p>
 
 ---
 
@@ -10,14 +12,14 @@
 
 | | |
 |---|---|
-| **Поділ на 6 доріжок** | вокал · гітара · бас · клавішні · ударні · інше (модель Demucs htdemucs_6s від Meta AI). Можна обрати 4 доріжки, але точніше (htdemucs_ft). |
+| **Поділ на 6 доріжок** | вокал · гітара · бас · клавішні · ударні · інше (модель Demucs htdemucs_6s від Meta AI; бас — окремою точнішою моделлю з htdemucs_ft). Інструменти, яких у пісні немає, ховаються — їх можна показати однією кнопкою. Можна обрати 4 доріжки, але точніше (htdemucs_ft). |
 | **Мікшер для репетицій** | усі доріжки синхронно, соло / mute / гучність кожної, хвилі з тактами. |
 | **Темп без зміни тону** | 50–125 %, швидкі кнопки 50 % і 75 %. |
 | **Цикл** | протягніть мишею по хвилі або лінійці — фрагмент крутиться по колу (показує номери тактів). |
 | **Темп, тональність, метроном** | автоматичне визначення BPM і тональності + доріжка кліку, яку можна ввімкнути поверх музики. |
 | **Порівняння з оригіналом** | одна кнопка (`O`) — чути вихідний трек у тому ж місці. |
 | **Ноти (MIDI)** | ударні (бочка / малий / хай-хет), бас, гітара, клавішні, вокал — окремими .mid. Це чернетка, але дуже економить час. |
-| **Таби** | баса і гітари в текстовому вигляді (16-ті, 4 такти в рядку). |
+| **Таби** | баса і гітари в текстовому вигляді: сітка по справжніх долях пісні, стрій визначається сам (стандарт, Drop D, на пів тону нижче, D standard, 5-струнний бас). |
 | **Проєкт REAPER** | .rpp з усіма доріжками в кольорах, MIDI, кліком і темпом — відкривається одним кліком. |
 | **Експорт міксу** | «мінусовка» без будь-якого інструмента (наприклад, без гітари, щоб грати поверх) у MP3 / WAV / FLAC. |
 
@@ -25,22 +27,22 @@
 
 ## Як поставити (для друзів)
 
-**[⬇ Завантажити StemDeck.exe](../../releases/latest/download/StemDeck.exe)** (≈ 12 МБ) — і двічі клацнути по ньому.
+**[⬇ Завантажити BandSplit.exe](../../releases/latest/download/BandSplit.exe)** (≈ 12 МБ) — і двічі клацнути по ньому.
 
 1. Windows може показати синє вікно «Windows захистила ваш ПК» — програма просто не підписана платним сертифікатом. Натисніть **Докладніше → Виконати все одно**.
 2. Відкриється привітання. Натисніть велику кнопку **Встановити** — і все. Програма сама:
-   - поставить себе в систему й зробить ярлик **StemDeck** на робочому столі та в меню «Пуск»;
+   - поставить себе в систему й зробить ярлик **BandSplit** на робочому столі та в меню «Пуск»;
    - завантажить потрібні компоненти (з відеокартою NVIDIA ≈ 3 ГБ, без неї ≈ 1 ГБ) — зазвичай 5–15 хвилин, один раз.
 3. Перетягніть пісню у вікно або натисніть **Додати трек**.
 
-Далі запускайте з ярлика на робочому столі. Завантажений `StemDeck.exe` після цього можна видалити.
+Далі запускайте з ярлика на робочому столі. Завантажений `BandSplit.exe` після цього можна видалити.
 
 - **Оновлення** — програма сама перевіряє, чи вийшла нова версія, і показує зверху смужку «Доступна нова версія». Натиснули **Оновити → Перезапустити й оновити** — готово.
 - **Мова** — українська, російська або англійська; береться з Windows, змінюється на привітанні або в ⚙ Налаштуваннях.
 - **Щось не працює або є ідея?** Значок 🐞 у лівому нижньому куті → коротко опишіть → **Відкрити GitHub і надіслати**. Версія, Windows і журнал додадуться самі (ім'я користувача й шляхи приховуються). Немає акаунта GitHub — натисніть **Скопіювати** й надішліть текст автору в месенджер.
-- **Видалити** — «Параметри Windows → Програми → StemDeck → Видалити». Розібрані пісні в `Документи\StemDeck` залишаться.
+- **Видалити** — «Параметри Windows → Програми → BandSplit → Видалити». Розібрані пісні в `Документи\BandSplit` залишаться.
 
-Розібрані пісні лежать у `Документи\StemDeck\<назва пісні>\`:
+Розібрані пісні лежать у `Документи\BandSplit\<назва пісні>\`:
 
 ```
 stems\vocals.wav, guitar.wav, bass.wav, piano.wav, drums.wav, other.wav
@@ -67,16 +69,16 @@ original.flac, click.flac
 
 Архітектура — два процеси:
 
-- **Хост** (`src/stemdeck`) — вікно на pywebview (WebView2), інтерфейс на HTML/CSS/JS (`src/stemdeck/ui`), локальний HTTP-сервер для аудіо, черга задач, встановлювач компонентів. Лише стандартна бібліотека + pywebview, тому exe ~12 МБ.
-- **Рушій** (`src/stemdeck_engine`) — запускається окремим процесом в ізольованому середовищі `%LOCALAPPDATA%\StemDeck\runtime\env` (Python 3.12, ставиться через [uv](https://github.com/astral-sh/uv)): Demucs, librosa, basic-pitch (ONNX). Спілкується з хостом рядками `@@SD {json}` у stdout.
+- **Хост** (`src/bandsplit`) — вікно на pywebview (WebView2), інтерфейс на HTML/CSS/JS (`src/bandsplit/ui`), локальний HTTP-сервер для аудіо, черга задач, встановлювач компонентів. Лише стандартна бібліотека + pywebview, тому exe ~12 МБ.
+- **Рушій** (`src/bandsplit_engine`) — запускається окремим процесом в ізольованому середовищі `%LOCALAPPDATA%\BandSplit\runtime\env` (Python 3.12, ставиться через [uv](https://github.com/astral-sh/uv)): Demucs, librosa, basic-pitch (ONNX). Спілкується з хостом рядками `@@SD {json}` у stdout.
 
 ```powershell
 py -3.13 -m venv .venv
 .venv\Scripts\pip install -r requirements-dev.txt
 cd src
-..\.venv\Scripts\python -m stemdeck --setup     # компоненти в консолі (--cpu — без GPU)
-..\.venv\Scripts\python -m stemdeck             # вікно
-..\.venv\Scripts\python -m stemdeck --serve     # без вікна: інтерфейс у браузері (для розробки)
+..\.venv\Scripts\python -m bandsplit --setup     # компоненти в консолі (--cpu — без GPU)
+..\.venv\Scripts\python -m bandsplit             # вікно
+..\.venv\Scripts\python -m bandsplit --serve     # без вікна: інтерфейс у браузері (для розробки)
 ```
 
 Тести:
@@ -84,20 +86,20 @@ cd src
 ```powershell
 .venv\Scripts\python -m unittest tests.test_host tests.test_features
 .venv\Scripts\python tools\i18n_keys.py        # переклади: чого бракує в ru/en
-& "$env:LOCALAPPDATA\StemDeck\runtime\env\Scripts\python.exe" -m unittest tests.test_engine
+& "$env:LOCALAPPDATA\BandSplit\runtime\env\Scripts\python.exe" -m unittest tests.test_engine
 ```
 
-Збірка exe: `powershell -ExecutionPolicy Bypass -File build_exe.ps1` → `dist\StemDeck.exe`.
+Збірка exe: `powershell -ExecutionPolicy Bypass -File build_exe.ps1` → `dist\BandSplit.exe`.
 
-**Переклади.** Ключ — український текст у коді (`t("…")` у JS, `tr("…")` / `N_("…")` у Python), переклади — у `src/stemdeck/ui/i18n/ru.json` і `en.json`. Після зміни текстів запустіть `tools\i18n_keys.py`: він покаже нові й зайві ключі.
+**Переклади.** Ключ — український текст у коді (`t("…")` у JS, `tr("…")` / `N_("…")` у Python), переклади — у `src/bandsplit/ui/i18n/ru.json` і `en.json`. Після зміни текстів запустіть `tools\i18n_keys.py`: він покаже нові й зайві ключі.
 
 **Випуск нової версії** (у користувачів з'явиться банер оновлення):
 
-1. Підняти `__version__` у `src/stemdeck/__init__.py`.
+1. Підняти `__version__` у `src/bandsplit/__init__.py`.
 2. `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
-3. `gh release create v0.X.Y dist\StemDeck.exe --title "StemDeck 0.X.Y" --notes "що нового"` — файл обов'язково має називатися `StemDeck.exe`; текст `--notes` показується в програмі в «Що нового?». GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
+3. `gh release create v0.X.Y dist\BandSplit.exe --title "BandSplit 0.X.Y" --notes "що нового"` — файл обов'язково має називатися `BandSplit.exe`; текст `--notes` показується в програмі в «Що нового?». GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
 
-Змінні середовища: `STEMDECK_HOME` — інша папка для компонентів, `STEMDECK_LIBRARY` — інша бібліотека пісень, `STEMDECK_DEBUG=1` — інструменти розробника у вікні. Для тестів встановлення: `STEMDECK_INSTALL_DIR`, `STEMDECK_SHORTCUT_DIR`, `STEMDECK_REG_KEY`, `STEMDECK_UPDATE_URL`.
+Змінні середовища: `BANDSPLIT_HOME` — інша папка для компонентів, `BANDSPLIT_LIBRARY` — інша бібліотека пісень, `BANDSPLIT_DEBUG=1` — інструменти розробника у вікні. Для тестів встановлення: `BANDSPLIT_INSTALL_DIR`, `BANDSPLIT_SHORTCUT_DIR`, `BANDSPLIT_REG_KEY`, `BANDSPLIT_UPDATE_URL`.
 
 ## Подяки
 

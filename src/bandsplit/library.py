@@ -59,13 +59,20 @@ def _clean(raw: dict, fallback_title: str) -> dict:
         sid, rel = st.get("id"), _rel(st.get("file"))
         if isinstance(sid, str) and _ID.match(sid) and rel:
             color = st.get("color")
+            segs = st.get("segments") if isinstance(st.get("segments"), list) else []
             stems.append({"id": sid, "title": _text(st.get("title"), 40), "file": rel,
                           "color": color if isinstance(color, str) and _COLOR.match(color) else "#cccccc",
-                          "level": _num(st.get("level"), 0, 10) or 0.0})
+                          "level": _num(st.get("level"), 0, 10) or 0.0,
+                          # None — пісня з версії, яка ще не перевіряла присутність інструментів
+                          "present": st.get("present") if isinstance(st.get("present"), bool) else None,
+                          "active": _num(st.get("active")) or 0.0,
+                          "segments": [[a, b] for a, b in (
+                              (_num(x[0]), _num(x[1])) for x in segs[:200] if isinstance(x, list) and len(x) == 2
+                          ) if a is not None and b is not None]})
     beats = raw.get("beats") if isinstance(raw.get("beats"), list) else []
     timings = raw.get("timings") if isinstance(raw.get("timings"), dict) else {}
     return {
-        "app": "stemdeck",
+        "app": "bandsplit",
         "schema": raw.get("schema") if isinstance(raw.get("schema"), int) else 1,
         "title": _text(raw.get("title")) or fallback_title,
         "source_name": _text(raw.get("source_name")),
@@ -93,7 +100,7 @@ def _read_project(song_dir: Path) -> dict | None:
         data = json.loads((song_dir / "project.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not isinstance(data, dict) or data.get("app") != "stemdeck":
+    if not isinstance(data, dict) or data.get("app") not in ("bandsplit", "stemdeck"):  # stemdeck — стара назва
         return None
     return _clean(data, song_dir.name)
 

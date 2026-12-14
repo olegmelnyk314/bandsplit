@@ -37,6 +37,15 @@ def _color(hex_color: str) -> int:
     return r | (g << 8) | (b << 16) | 0x1000000
 
 
+# Тип джерела має відповідати формату: FLAC, оголошений як WAVE, REAPER показує офлайн (без хвилі).
+SOURCE_TYPES = {".wav": "WAVE", ".flac": "FLAC", ".mp3": "MP3", ".ogg": "VORBIS"}
+
+
+def _source_type(path: str) -> str:
+    ext = "." + path.rsplit(".", 1)[-1].lower() if "." in path else ""
+    return SOURCE_TYPES.get(ext, "WAVE")
+
+
 def midi_events(notes: list[Note], bpm: float, length: float, channel: int) -> list[str]:
     """Події MIDI-елемента у форматі REAPER: `E <дельта у тіках> <статус> <нота> <швидкість>`."""
     def ticks(t: float) -> int:
@@ -63,7 +72,7 @@ def build_project(title: str, bpm: float, length: float, audio: list[AudioTrack]
         f"  TEMPO {bpm:g} 4 4",
         "  SAMPLERATE 44100 0 0",
         "  <NOTES 0 2",
-        f"    |StemDeck: {title}",
+        f"    |BandSplit: {title}",
         "  >",
     ]
 
@@ -83,7 +92,7 @@ def build_project(title: str, bpm: float, length: float, audio: list[AudioTrack]
             "      POSITION 0",
             f"      LENGTH {length:.6f}",
             f"      NAME {_q(t.file.replace(chr(92), '/').split('/')[-1])}",
-            "      <SOURCE WAVE",
+            f"      <SOURCE {_source_type(t.file)}",
             f"        FILE {_q(t.file)}",
             "      >",
             "    >",

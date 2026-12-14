@@ -1,5 +1,5 @@
 """Тести чистої логіки рушія (без torch): таби, REAPER, ноти. Запуск середовищем рушія:
-    %LOCALAPPDATA%\\StemDeck\\runtime\\env\\Scripts\\python.exe -m unittest discover -s tests -p "test_engine.py"
+    %LOCALAPPDATA%\\BandSplit\\runtime\\env\\Scripts\\python.exe -m unittest discover -s tests -p "test_engine.py"
 """
 import sys
 import unittest
@@ -7,15 +7,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from stemdeck_engine import reaper, tabs  # noqa: E402
-from stemdeck_engine.notes import Note, make_monophonic  # noqa: E402
+from bandsplit_engine import reaper, tabs  # noqa: E402
+from bandsplit_engine.notes import Note, make_monophonic  # noqa: E402
 
 
 class TabsTests(unittest.TestCase):
     def test_open_strings_and_frets(self):
         # E1 (28) — відкрита 4-та струна баса, A1 (33) — відкрита 3-тя, C2 (36) — 3-й лад на A
         notes = [Note(0.0, 0.2, 28, 100), Note(0.5, 0.7, 33, 100), Note(1.0, 1.2, 36, 100)]
-        text = tabs.render(notes, 120.0, 0.0, tabs.BASS_STANDARD, "T", mono=True)
+        text = tabs.render(notes, 120.0, [0.0, 0.5, 1.0, 1.5], tabs.BASS_TUNINGS, "T", mono=True)
         lines = text.splitlines()
         e_line = next(line for line in lines if line.startswith("E "))
         a_line = next(line for line in lines if line.startswith("A "))
@@ -23,9 +23,37 @@ class TabsTests(unittest.TestCase):
         self.assertIn("0", a_line)
         self.assertIn("3", a_line)
 
-    def test_grid_mono_keeps_loudest(self):
-        grid = tabs.to_grid([Note(0, .1, 40, 50), Note(0.01, .1, 45, 90)], 120, 0, mono=True)
-        self.assertEqual(grid, {0: [45]})
+    def test_grid_mono_keeps_lowest(self):
+        # бас: найнижча нота — основний тон, вища одночасна — гармоніка
+        grid = tabs.to_grid([Note(0, .1, 40, 50), Note(0.01, .1, 52, 90)], tabs.beat_grid([0, .5, 1], 120), mono=True)
+        self.assertEqual(grid, {0: [40]})
+
+    def test_grid_follows_real_beats(self):
+        # темп «пливе»: долі все рідші. Нота на 20-й долі має лягти рівно на неї, а не з'їхати
+        beats, t = [], 0.0
+        for i in range(24):
+            beats.append(t)
+            t += 0.5 + i * 0.004
+        grid = tabs.to_grid([Note(beats[20], beats[20] + .2, 40, 80)], tabs.beat_grid(beats, 120), mono=True)
+        self.assertEqual(list(grid), [20 * tabs.STEPS_PER_BEAT])
+
+    def test_overtones_dropped_from_chord(self):
+        # E2 + E3 (октава) + B3 (дуодецима) + G#3 (терція — справжня нота акорду)
+        self.assertEqual(tabs._drop_overtones([40, 52, 59, 56]), [40, 56])
+
+    def test_tuning_detection(self):
+        eb = [Note(i * .5, i * .5 + .3, p, 90) for i, p in enumerate([27, 27, 34, 27, 32, 27, 39] * 5)]
+        self.assertIn("Eb", tabs.choose_tuning(eb, tabs.BASS_TUNINGS).name)
+        drop = [Note(i * .5, i * .5 + .3, p, 90) for i, p in enumerate([26, 26, 33, 38, 26, 45] * 5)]
+        self.assertIn("Drop D", tabs.choose_tuning(drop, tabs.BASS_TUNINGS).name)
+        std = [Note(i * .5, i * .5 + .3, p, 90) for i, p in enumerate([28, 31, 33, 35, 40] * 5)]
+        self.assertIs(tabs.choose_tuning(std, tabs.BASS_TUNINGS), tabs.BASS_STANDARD)
+
+    def test_fingering_stays_in_position(self):
+        # рифф у 5-й позиції: A2 C3 D3 A2 — не стрибати між відкритими струнами й 12-м ладом
+        frets = tabs.assign_frets([[45], [48], [50], [45]], tabs.GUITAR_STANDARD)
+        hands = [f for m in frets for f in m.values()]
+        self.assertLessEqual(max(hands) - min(hands), 5)
 
     def test_open_e_minor_chord(self):
         # Em: 0-2-2-0-0-0 (струни від низької E до високої e)
@@ -44,7 +72,7 @@ class TabsTests(unittest.TestCase):
         self.assertEqual(frets, {})
 
     def test_empty(self):
-        self.assertIn("нот не знайдено", tabs.render([], 120, 0, tabs.BASS_STANDARD, "T", True))
+        self.assertIn("нот не знайдено", tabs.render([], 120, [], tabs.BASS_TUNINGS, "T", True))
 
 
 class ReaperTests(unittest.TestCase):

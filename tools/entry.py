@@ -7,6 +7,6 @@ if sys.stdout is None:  # віконний exe: print() не повинен па
 if sys.stderr is None:
     sys.stderr = open(os.devnull, "w", encoding="utf-8")
 
-from stemdeck.__main__ import main  # noqa: E402
+from bandsplit.__main__ import main  # noqa: E402
 
 sys.exit(main())

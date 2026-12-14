@@ -32,7 +32,7 @@ def sanitize(text: str) -> str:
 
 
 def log_tail(lines: int = 40) -> str:
-    path = paths.logs_dir() / "stemdeck.log"
+    path = paths.logs_dir() / "bandsplit.log"
     try:
         data = path.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
@@ -44,7 +44,7 @@ def system_info(runtime_status: dict | None, lang: str) -> list[str]:
     info = (runtime_status or {}).get("info") or {}
     gpu = (runtime_status or {}).get("gpu") or {}
     return [
-        f"StemDeck {__version__} ({'exe' if selfinstall.frozen() else 'dev'})",
+        f"BandSplit {__version__} ({'exe' if selfinstall.frozen() else 'dev'})",
         f"Windows: {platform.platform()}",
         f"GPU: {gpu.get('name') or '-'} / torch {info.get('torch', '-')} / cuda {info.get('cuda', '-')}",
         f"lang: {lang}",

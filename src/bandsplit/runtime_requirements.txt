@@ -1,4 +1,4 @@
-# Компоненти рушія StemDeck. torch/torchaudio ставляться окремо (CUDA або CPU, див. runtime.py).
+# Компоненти рушія BandSplit. torch/torchaudio ставляться окремо (CUDA або CPU, див. runtime.py).
 demucs==4.0.1
 soundfile>=0.12
 imageio-ffmpeg>=0.5.1

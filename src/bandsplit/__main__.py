@@ -1,10 +1,10 @@
-"""Запуск StemDeck.
+"""Запуск BandSplit.
 
-    python -m stemdeck            → вікно програми
-    python -m stemdeck --setup    → встановити компоненти в консолі (додатково: --cpu)
-    python -m stemdeck --status   → стан компонентів
-    python -m stemdeck --serve    → режим розробки: без вікна, інтерфейс у браузері за надрукованою адресою
-    StemDeck.exe --uninstall      → видалення (викликається з «Програми та компоненти»)
+    python -m bandsplit            → вікно програми
+    python -m bandsplit --setup    → встановити компоненти в консолі (додатково: --cpu)
+    python -m bandsplit --status   → стан компонентів
+    python -m bandsplit --serve    → режим розробки: без вікна, інтерфейс у браузері за надрукованою адресою
+    BandSplit.exe --uninstall      → видалення (викликається з «Програми та компоненти»)
 """
 from __future__ import annotations
 
@@ -66,7 +66,7 @@ def _serve() -> int:
     return 0
 
 
-def _message(text: str, title: str = "StemDeck", ask: bool = False) -> bool:
+def _message(text: str, title: str = "BandSplit", ask: bool = False) -> bool:
     try:
         import ctypes
 
@@ -85,10 +85,10 @@ def _uninstall() -> int:
     logsetup.setup()
     settings = Settings()
     i18n.set_lang(settings.lang)
-    if not _message(tr("Видалити StemDeck і завантажені компоненти?\n\nРозібрані пісні залишаться в папці:\n{path}", path=str(settings.library)), ask=True):
+    if not _message(tr("Видалити BandSplit і завантажені компоненти?\n\nРозібрані пісні залишаться в папці:\n{path}", path=str(settings.library)), ask=True):
         return 1
     selfinstall.uninstall()
-    _message(tr("StemDeck видалено. Дякуємо, що користувались!"))
+    _message(tr("BandSplit видалено. Дякуємо, що користувались!"))
     return 0
 
 

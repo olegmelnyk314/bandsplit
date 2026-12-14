@@ -74,7 +74,7 @@ class Settings:
     def library(self) -> Path:
         import os
 
-        override = os.environ.get("STEMDECK_LIBRARY")  # для тестів і портативного режиму
+        override = os.environ.get("BANDSPLIT_LIBRARY")  # для тестів і портативного режиму
         if override:
             lib = Path(override)
         else:

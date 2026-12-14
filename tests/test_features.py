@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
-from stemdeck import bugreport, i18n, selfinstall, updater  # noqa: E402
+from bandsplit import bugreport, i18n, selfinstall, updater  # noqa: E402
 
 import i18n_keys  # noqa: E402
 
@@ -46,14 +46,14 @@ class UpdaterTests(unittest.TestCase):
         "draft": False, "prerelease": False,
         "assets": [
             {"name": "other.zip", "browser_download_url": "https://x/other.zip", "size": 1},
-            {"name": "StemDeck.exe", "browser_download_url": "https://x/StemDeck.exe", "size": 123, "digest": "sha256:ABCDEF"},
+            {"name": "BandSplit.exe", "browser_download_url": "https://x/BandSplit.exe", "size": 123, "digest": "sha256:ABCDEF"},
         ],
     }
 
     def test_parse_release(self):
         info = updater.parse_release(self.RELEASE)
         self.assertEqual(info["version"], "0.3.1")
-        self.assertEqual(info["url"], "https://x/StemDeck.exe")
+        self.assertEqual(info["url"], "https://x/BandSplit.exe")
         self.assertEqual(info["sha256"], "abcdef")
 
     def test_no_exe_or_prerelease(self):
@@ -72,9 +72,9 @@ class SelfInstallTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.env = mock.patch.dict(os.environ, {
-            "STEMDECK_INSTALL_DIR": str(self.root / "Programs" / "StemDeck"),
-            "STEMDECK_SHORTCUT_DIR": str(self.root / "links"),
-            "STEMDECK_REG_KEY": r"Software\StemDeckTest\Uninstall\StemDeck",
+            "BANDSPLIT_INSTALL_DIR": str(self.root / "Programs" / "BandSplit"),
+            "BANDSPLIT_SHORTCUT_DIR": str(self.root / "links"),
+            "BANDSPLIT_REG_KEY": r"Software\BandSplitTest\Uninstall\BandSplit",
         })
         self.env.start()
 
@@ -83,9 +83,9 @@ class SelfInstallTests(unittest.TestCase):
         try:
             import winreg
 
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest\Uninstall\StemDeck")
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest\Uninstall")
-            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\StemDeckTest")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\BandSplitTest\Uninstall\BandSplit")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\BandSplitTest\Uninstall")
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\BandSplitTest")
         except OSError:
             pass
         self.tmp.cleanup()
@@ -98,7 +98,7 @@ class SelfInstallTests(unittest.TestCase):
         dst.write_bytes(b"old")
         selfinstall.place_exe(src, dst)
         self.assertEqual(dst.read_bytes(), b"new")
-        self.assertEqual((dst.parent / "StemDeck.old.exe").read_bytes(), b"old")
+        self.assertEqual((dst.parent / "BandSplit.old.exe").read_bytes(), b"old")
 
     def test_register_and_version(self):
         exe = selfinstall.installed_exe()
@@ -113,7 +113,7 @@ class SelfInstallTests(unittest.TestCase):
         target = self.root / "t.exe"
         target.write_bytes(b"")
         lnk = selfinstall.shortcut_paths()["desktop"]
-        selfinstall.create_shortcut(lnk, target, "StemDeck")
+        selfinstall.create_shortcut(lnk, target, "BandSplit")
         self.assertTrue(lnk.is_file())
 
     def test_parse_version(self):
@@ -139,7 +139,7 @@ class BugReportTests(unittest.TestCase):
         q = urllib.parse.parse_qs(urllib.parse.urlsplit(r["url"]).query)
         self.assertEqual(q["labels"], ["enhancement"])
         self.assertEqual(q["title"], ["Хочу транспонування"])
-        self.assertIn("StemDeck", q["body"][0])
+        self.assertIn("BandSplit", q["body"][0])
         self.assertTrue(r["url"].startswith(f"https://github.com/{selfinstall.REPO}/issues/new?"))
 
 
@@ -147,10 +147,10 @@ class HardeningTests(unittest.TestCase):
     """Папки пісень пересилають одне одному: project.json — чужі дані."""
 
     def test_project_json_is_sanitized(self):
-        from stemdeck import library
+        from bandsplit import library
 
         bad = {
-            "app": "stemdeck", "title": "<img src=x onerror=alert(1)>", "bpm": "1<script>",
+            "app": "bandsplit", "title": "<img src=x onerror=alert(1)>", "bpm": "1<script>",
             "reaper": "..\\..\\evil.bat", "click": "C:\\Windows\\x.exe", "original": "/etc/passwd",
             "stems": [{"id": "vocals", "file": "stems/v.wav", "color": "red;background:url(x)"},
                       {"id": "<b>", "file": "x.wav"}, "junk"],
@@ -169,12 +169,12 @@ class HardeningTests(unittest.TestCase):
         self.assertEqual(p["beats"], [1.0, 2.0])
 
     def test_open_file_only_known_types(self):
-        from stemdeck import api as api_mod
+        from bandsplit import api as api_mod
 
         with tempfile.TemporaryDirectory() as tmp:
             song = Path(tmp) / "song"
             song.mkdir()
-            (song / "project.json").write_text('{"app": "stemdeck"}', encoding="utf-8")
+            (song / "project.json").write_text('{"app": "bandsplit"}', encoding="utf-8")
             (song / "evil.bat").write_text("echo", encoding="utf-8")
             settings = mock.Mock(library=Path(tmp))
             a = api_mod.Api.__new__(api_mod.Api)
@@ -184,7 +184,7 @@ class HardeningTests(unittest.TestCase):
                 op.assert_not_called()
 
     def test_errors_are_explained(self):
-        from stemdeck import jobs
+        from bandsplit import jobs
 
         i18n.set_lang("uk")
         self.assertIn("відеокарти", jobs._explain(["CUDA out of memory. Tried to allocate 2.00 GiB"]))

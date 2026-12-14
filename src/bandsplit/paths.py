@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "StemDeck"
+APP_NAME = "BandSplit"
+LEGACY_NAME = "StemDeck"  # стара назва: папки з уже завантаженими компонентами й піснями не губимо
 
 
 def is_frozen() -> bool:
@@ -20,11 +21,11 @@ def resource_root() -> Path:
 
 
 def ui_dir() -> Path:
-    return resource_root() / "stemdeck" / "ui"
+    return resource_root() / "bandsplit" / "ui"
 
 
 def engine_src_dir() -> Path:
-    """Папка, яку додаємо в PYTHONPATH рушія (у ній лежить пакет stemdeck_engine).
+    """Папка, яку додаємо в PYTHONPATH рушія (у ній лежить пакет bandsplit_engine).
 
     У exe рушій лежить в окремій підпапці engine/: корінь _MEIPASS містить .pyd-модулі
     Python хоста (3.13), і рушій (3.12) не повинен їх бачити.
@@ -35,20 +36,25 @@ def engine_src_dir() -> Path:
 
 
 def runtime_requirements() -> Path:
-    return resource_root() / "stemdeck" / "runtime_requirements.txt"
+    return resource_root() / "bandsplit" / "runtime_requirements.txt"
 
 
 def home() -> Path:
     """Дані програми: компоненти, моделі, налаштування, логи.
 
-    STEMDECK_HOME дозволяє винести все в іншу папку (наприклад, на інший диск).
+    BANDSPLIT_HOME дозволяє винести все в іншу папку (наприклад, на інший диск).
     """
-    override = os.environ.get("STEMDECK_HOME")
+    override = os.environ.get("BANDSPLIT_HOME")
     if override:
         path = Path(override)
     else:
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
         path = Path(base) / APP_NAME
+        legacy = Path(base) / LEGACY_NAME
+        # компоненти не можна просто перенести (у середовищі Python зашиті абсолютні шляхи),
+        # тож якщо вони вже стоять під старою назвою — працюємо звідти
+        if not path.exists() and legacy.is_dir():
+            return legacy
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -75,8 +81,9 @@ def documents_dir() -> Path:
 
 
 def default_library() -> Path:
-    legacy = Path.home() / "Documents" / APP_NAME  # де бібліотека була у v0.1 — не губимо вже розібрані пісні
-    if legacy.is_dir() and any(legacy.iterdir()):
-        return legacy
     docs = documents_dir()
+    # де бібліотека могла бути раніше — не губимо вже розібрані пісні
+    for legacy in (docs / LEGACY_NAME, Path.home() / "Documents" / APP_NAME, Path.home() / "Documents" / LEGACY_NAME):
+        if legacy.is_dir() and any(legacy.iterdir()):
+            return legacy
     return (docs if docs.is_dir() else Path.home()) / APP_NAME

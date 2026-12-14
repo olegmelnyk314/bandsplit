@@ -173,7 +173,7 @@ class JobQueue:
         log.info("Обробка: %s → %s", job.input, song_dir)
 
         proc = subprocess.Popen(
-            [str(runtime.env_python()), "-m", "stemdeck_engine", "run", str(job_file)],
+            [str(runtime.env_python()), "-m", "bandsplit_engine", "run", str(job_file)],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             env=runtime.engine_env(), **no_window(),
         )
@@ -291,7 +291,7 @@ def run_mix(song_dir: Path, gains: dict[str, float], out: Path) -> str:
     job_file.write_text(json.dumps({"song_dir": str(song_dir), "gains": gains, "out": str(out)}, ensure_ascii=False), encoding="utf-8")
     try:
         proc = subprocess.run(
-            [str(runtime.env_python()), "-m", "stemdeck_engine", "mix", str(job_file)],
+            [str(runtime.env_python()), "-m", "bandsplit_engine", "mix", str(job_file)],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=runtime.engine_env(), timeout=600, **no_window(),
         )

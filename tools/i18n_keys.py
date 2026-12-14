@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
-I18N = SRC / "stemdeck" / "ui" / "i18n"
+I18N = SRC / "bandsplit" / "ui" / "i18n"
 
 _STR = r'"((?:[^"\\\n]|\\.)*)"' + "|" + r"'((?:[^'\\\n]|\\.)*)'"
 CALL = re.compile(r"\b(?:t|tr|N_)\(\s*(?:" + _STR + r")")

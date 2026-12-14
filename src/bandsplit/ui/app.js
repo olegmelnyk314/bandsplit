@@ -1,4 +1,4 @@
-// Інтерфейс StemDeck: вітання/встановлення, бібліотека, черга, мікшер, оновлення, зворотний зв'язок.
+// Інтерфейс BandSplit: вітання/встановлення, бібліотека, черга, мікшер, оновлення, зворотний зв'язок.
 "use strict";
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -33,7 +33,7 @@ const STAGES = {
   analysis: N_("Темп і тональність"), drums_midi: N_("Ноти ударних"), melody_midi: N_("Ноти мелодій"),
   tabs: N_("Таби"), reaper: N_("Проєкт REAPER"), finish: N_("Завершення"),
 };
-const INSTALL_STEPS = [N_("Інсталятор пакетів"), "Python", N_("Робоче середовище"), "PyTorch", "Demucs, librosa, basic-pitch, ffmpeg", N_("Перевірка"), N_("Модель поділу (≈ 80 МБ)")];
+const INSTALL_STEPS = [N_("Інсталятор пакетів"), "Python", N_("Робоче середовище"), "PyTorch", "Demucs, librosa, basic-pitch, ffmpeg", N_("Перевірка"), N_("Моделі поділу (≈ 160 МБ)")];
 
 const S = {
   data: null, runtime: null, settings: null, install: { running: false }, app: {}, update: {},
@@ -233,7 +233,7 @@ function renderBanner() {
   }));
   on("#b-later", () => { S.bannerHidden = true; renderBanner(); });
   on("#b-install", async () => {
-    try { S.app = await api("install_app", true); toast(t("StemDeck встановлено"), t("Ярлик — на робочому столі й у меню «Пуск»."), "ok"); renderBanner(); }
+    try { S.app = await api("install_app", true); toast(t("BandSplit встановлено"), t("Ярлик — на робочому столі й у меню «Пуск»."), "ok"); renderBanner(); }
     catch (e) { toast(t("Не вдалося встановити"), e.message, "err"); }
   });
 }
@@ -281,7 +281,7 @@ function viewSetup() {
     return `<section class="view"><div class="welcome">
       ${langPills()}
       <img class="welcome-logo" src="logo.png" alt="">
-      <h1>${esc(reinstall ? t("Потрібно оновити компоненти") : t("Привіт! Це StemDeck"))}</h1>
+      <h1>${esc(reinstall ? t("Потрібно оновити компоненти") : t("Привіт! Це BandSplit"))}</h1>
       <p class="lead">${esc(t("Розбирає пісню на вокал, гітару, бас, клавішні й ударні. Слухайте кожен інструмент окремо, сповільнюйте, вчіть партії."))}</p>
       <ul class="welcome-points">
         <li>${icon("check")}<span>${esc(t("Натисніть одну кнопку — далі все само."))}</span></li>
@@ -312,7 +312,7 @@ function viewSetup() {
     return `<li class="${cls}"><span class="st">${cls === "done" ? icon("check") : cls === "fail" ? icon("x") : ""}</span>${esc(label)}</li>`;
   }).join("");
   return `<section class="view"><div class="job-card">
-    <h1>${esc(st.error ? t("Встановлення не завершилось") : t("Встановлюю StemDeck…"))}</h1>
+    <h1>${esc(st.error ? t("Встановлення не завершилось") : t("Встановлюю BandSplit…"))}</h1>
     <p class="lead">${esc(st.error ? t("Нічого страшного — вже завантажене збережено. Виправте причину нижче й натисніть «Спробувати ще раз».") : t("Можна займатися іншими справами. Не закривайте програму й не вимикайте інтернет."))}</p>
     ${st.error ? `<div class="alert">${esc(st.error)}</div>
       <div style="display:flex;gap:10px;margin:16px 0 8px;flex-wrap:wrap">
@@ -335,7 +335,7 @@ function viewHome() {
   const f = s.features;
   return `<section class="view">
     <h1>${esc(t("Розбери трек на інструменти"))}</h1>
-    <p class="lead">${esc(t("Перетягніть пісню у вікно або оберіть файл — StemDeck розкладе її на окремі доріжки, визначить темп і тональність, запише ноти й підготує проєкт для REAPER. Слухайте кожен інструмент окремо прямо тут."))}</p>
+    <p class="lead">${esc(t("Перетягніть пісню у вікно або оберіть файл — BandSplit розкладе її на окремі доріжки, визначить темп і тональність, запише ноти й підготує проєкт для REAPER. Слухайте кожен інструмент окремо прямо тут."))}</p>
     <div class="dropzone" id="dropzone">
       <div class="big-icon">${icon("upload")}</div>
       <h3>${esc(t("Перетягніть сюди аудіо або відео"))}</h3>
@@ -483,12 +483,21 @@ async function openSong(id) {
   renderSong();
 }
 
+/** Інструменти, яких у пісні, схоже, немає (модель усе одно видає доріжку — там лише просочування). */
+function absentStems(p) {
+  const maxLevel = Math.max(...p.stems.map((s) => s.level || 0), 1e-6);
+  // старі пісні без перевірки присутності — орієнтуємося на загальну гучність
+  return p.stems.filter((s) => s.present === false || (s.present == null && (s.level || 0) < maxLevel * 0.12)).map((s) => s.id);
+}
+
 function songLanes(data) {
   const p = data.project;
   const maxLevel = Math.max(...p.stems.map((s) => s.level || 0), 1e-6);
-  const lanes = p.stems.map((s) => ({
+  const absent = absentStems(p);
+  const stems = S.showAbsent === data.id ? p.stems : p.stems.filter((s) => !absent.includes(s.id));
+  const lanes = stems.map((s) => ({
     id: s.id, kind: "stem", title: stemTitle(s.id, s.title), color: STEMS[s.id]?.color || s.color,
-    rel: s.file, url: data.media + s.file, quiet: (s.level || 0) < maxLevel * 0.15,
+    rel: s.file, url: data.media + s.file, quiet: absent.includes(s.id) || (s.level || 0) < maxLevel * 0.15,
   }));
   if (p.click) lanes.push({ id: "click", kind: "click", title: stemTitle("click"), color: STEMS.click.color, rel: p.click, url: data.media + p.click, mute: true, vol: 0.7 });
   if (p.original) lanes.push({ id: "original", kind: "original", title: stemTitle("original"), color: STEMS.original.color, rel: p.original, url: data.media + p.original, mute: true });
@@ -563,6 +572,7 @@ function renderSong() {
           </div>`).join("")}
         <div class="overlay-area" id="overlay"><div class="loop-region" id="loop-region" hidden></div><div class="playhead" id="playhead"></div></div>
       </div>
+      ${absentNote(data)}
       ${filesSection(data)}
       <div class="shortcuts">
         <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
@@ -572,6 +582,17 @@ function renderSong() {
     </div>
   </section>`;
   bindSong(player, data, lanes);
+}
+
+function absentNote(data) {
+  const absent = absentStems(data.project);
+  if (!absent.length) return "";
+  const names = absent.map((id) => stemTitle(id)).join(", ");
+  const shown = S.showAbsent === data.id;
+  return `<div class="absent-note">${icon("info")}<span>${esc(shown
+    ? t("Показано також доріжки інструментів, яких у треку, схоже, немає: {names}.", { names })
+    : t("Сховано — у треку їх, схоже, немає: {names}.", { names }))}</span>
+    <button class="btn sm ghost" id="a-absent">${esc(shown ? t("Сховати") : t("Показати"))}</button></div>`;
 }
 
 function filesSection(data) {
@@ -598,7 +619,7 @@ function filesSection(data) {
         <button class="btn sm" data-tab="${esc(tb.file)}" data-title="${esc(stemTitle(tb.stem))}">${esc(t("Переглянути"))}</button></div>`).join("")
         : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «6 інструментів»."))}</p>`}</div>
     ${p.reaper ? `<div class="card"><h2>${icon("daw")} REAPER</h2>
-      <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
+      <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.filter((s) => s.present !== false).length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
         <button class="btn sm" data-open="${esc(p.reaper)}">${icon("external")} ${esc(t("Відкрити"))}</button></div>
       <p class="note">${esc(t("Метроном і оригінал додані вимкненими. Щоб MIDI зазвучало, додайте на доріжку інструмент (наприклад, ReaSynth або барабанний VST)."))}</p></div>` : ""}
   </div>`;
@@ -606,6 +627,10 @@ function filesSection(data) {
 
 function bindSong(player, data, lanes) {
   const p = data.project;
+  $("#a-absent")?.addEventListener("click", () => {
+    S.showAbsent = S.showAbsent === data.id ? null : data.id;
+    renderSong();
+  });
   const laneEls = $$("#lanes .lane");
   const overlay = $("#overlay");
   const playhead = $("#playhead");
@@ -965,7 +990,7 @@ function showSettings() {
         <button class="btn sm ghost" id="set-report">${icon("bug")}${esc(t("Повідомити про проблему"))}</button>
       </div>
     </div>
-    <p class="muted" style="font-size:12px;margin:16px 0 0">StemDeck ${esc(S.data.version)} · ${esc(t("поділ — Demucs (Meta AI), ноти — basic-pitch (Spotify)"))} ·
+    <p class="muted" style="font-size:12px;margin:16px 0 0">BandSplit ${esc(S.data.version)} · ${esc(t("поділ — Demucs (Meta AI), ноти — basic-pitch (Spotify)"))} ·
       <a href="#" id="set-repo">github.com/${esc(S.data.repo)}</a></p>`;
   const m = modal({ title: t("Налаштування"), body, buttons: [{ label: t("Готово"), kind: "primary" }] });
   $$("#set-lang button", body).forEach((b) => (b.onclick = async () => { m.close(); await setLanguage(b.dataset.v); showSettings(); }));

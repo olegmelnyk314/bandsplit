@@ -343,3 +343,9 @@ details.advanced[open] > summary { margin-bottom: 12px; }
 #fb-kind button svg { width: 15px; height: 15px; margin-right: 6px; vertical-align: -3px; }
 .steps li.fail { color: var(--err); }
 .steps li.fail .st { border-color: var(--err); color: var(--err); }
+
+/* інструменти, яких у треку немає */
+.absent-note { display: flex; align-items: center; gap: 10px; margin: 10px 0 0; padding: 10px 14px; border-radius: 12px;
+  background: var(--panel-2, rgba(255,255,255,.04)); color: var(--muted, #9aa3b5); font-size: 13px; }
+.absent-note svg { width: 16px; height: 16px; flex: none; opacity: .8; }
+.absent-note span { flex: 1; }

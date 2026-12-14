@@ -120,8 +120,12 @@ def run_job(job: dict) -> None:
         cpu_fallback=job.get("device", "auto") == "auto",
     )
 
-    # 3. Збереження
+    # 3. Збереження (+ які інструменти справді звучать у пісні)
     prog.start("save")
+    present = analysis.presence(stems, mix, sr)
+    absent = [_title(n) for n, v in present.items() if not v["present"]]
+    if absent:
+        log("Інструментів, схоже, немає в треку (сховано): " + ", ".join(absent))
     peaks: dict[str, list[float]] = {}
     stem_entries = []
     for i, (name, data) in enumerate(stems.items()):
@@ -130,14 +134,14 @@ def run_job(job: dict) -> None:
         peaks[name] = audio.peaks(data)
         stem_entries.append({
             "id": name, "title": _title(name), "color": STEM_COLORS.get(name, "#cccccc"),
-            "file": rel, "level": round(_rms(data), 5),
+            "file": rel, "level": round(_rms(data), 5), **present[name],
         })
         prog.update((i + 1) / (len(stems) + 1) * 100)
     audio.write_wav(song_dir / "original.flac", mix, sr)  # для порівняння «оригінал / розбір»
     peaks["original"] = audio.peaks(mix)
 
     project: dict = {
-        "app": "stemdeck", "schema": SCHEMA, "title": job.get("title") or src.stem,
+        "app": "bandsplit", "schema": SCHEMA, "title": job.get("title") or src.stem,
         "source_name": src.name, "created": time.strftime("%Y-%m-%d %H:%M"),
         "model": model_name, "device": device, "duration": round(duration, 3), "sample_rate": sr,
         "original": "original.flac", "stems": stem_entries, "click": None,
@@ -166,7 +170,7 @@ def run_job(job: dict) -> None:
     midi_notes: dict[str, list[Note]] = {}
 
     # 5. Ноти ударних
-    if "drums_midi" in stages and "drums" in stems:
+    if "drums_midi" in stages and "drums" in stems and present["drums"]["present"]:
         prog.start("drums_midi")
         from . import drums
 
@@ -181,12 +185,8 @@ def run_job(job: dict) -> None:
         prog.start("melody_midi")
         from . import melody
 
-        loud = max(_rms(v) for v in stems.values())
-        # Майже тихі доріжки (наприклад, клавішні в пісні без клавіш) дають лише «ноти» з просочування
-        targets = [s for s in MELODIC if s in stems and _rms(stems[s]) > max(0.004, loud * 0.2)]
-        skipped = [_title(s) for s in MELODIC if s in stems and s not in targets]
-        if skipped:
-            log("Без нот (доріжка майже тиха): " + ", ".join(skipped))
+        # Доріжки інструментів, яких у пісні немає, дають лише «ноти» з просочування — пропускаємо
+        targets = [s for s in MELODIC if s in stems and present[s]["present"]]
         for i, name in enumerate(targets):
             prog.update(i / max(1, len(targets)) * 100, detail=_title(name), force=True)
             notes = melody.transcribe(name, song_dir / f"stems/{name}.wav")
@@ -203,12 +203,11 @@ def run_job(job: dict) -> None:
         prog.start("tabs")
         from . import tabs
 
-        beat0 = beats[0] if beats else 0.0
         tab_bpm = bpm or 120.0
-        for name, tuning, mono in (("bass", tabs.BASS_STANDARD, True), ("guitar", tabs.GUITAR_STANDARD, False)):
+        for name, tunings, mono in (("bass", tabs.BASS_TUNINGS, True), ("guitar", tabs.GUITAR_TUNINGS, False)):
             if name not in midi_notes:
                 continue
-            text = tabs.render(midi_notes[name], tab_bpm, beat0, tuning, f"{project['title']} — {_title(name)}", mono)
+            text = tabs.render(midi_notes[name], tab_bpm, beats, tunings, f"{project['title']} — {_title(name)}", mono)
             rel = f"tabs/{name}.txt"
             (song_dir / "tabs").mkdir(exist_ok=True)
             (song_dir / rel).write_text(text, encoding="utf-8-sig")
@@ -219,7 +218,8 @@ def run_job(job: dict) -> None:
         prog.start("reaper")
         from . import reaper
 
-        audio_tracks = [reaper.AudioTrack(e["title"], e["file"].replace("/", "\\"), e["color"]) for e in stem_entries]
+        audio_tracks = [reaper.AudioTrack(e["title"], e["file"].replace("/", "\\"), e["color"])
+                        for e in stem_entries if e["present"]]
         if project["click"]:
             audio_tracks.append(reaper.AudioTrack(_title("click"), "click.flac", STEM_COLORS["click"], muted=True))
         audio_tracks.append(reaper.AudioTrack(_title("original"), "original.flac", STEM_COLORS["original"], muted=True))

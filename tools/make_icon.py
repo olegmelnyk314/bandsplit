@@ -1,4 +1,4 @@
-"""Генерує assets/stemdeck.ico і stemdeck.png без сторонніх бібліотек.
+"""Генерує assets/bandsplit.ico і bandsplit.png без сторонніх бібліотек.
 
 Дизайн: темна плитка з тонкою градієнтною рамкою, усередині — «еквалайзер» із капсул
 у кольорах доріжок програми (вокал, гітара, бас, клавішні, ударні). Для дрібних розмірів
@@ -114,11 +114,11 @@ def main() -> None:
         entries += struct.pack("<BBBBHHII", s % 256, s % 256, 0, 0, 1, 32, len(img), offset)
         offset += len(img)
     blob = header + entries + b"".join(images[s] for s in sizes)
-    for out in (root / "assets" / "stemdeck.ico", root / "src" / "stemdeck" / "ui" / "favicon.ico"):
+    for out in (root / "assets" / "bandsplit.ico", root / "src" / "bandsplit" / "ui" / "favicon.ico"):
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(blob)
-    (root / "assets" / "stemdeck.png").write_bytes(png(512))
-    (root / "src" / "stemdeck" / "ui" / "logo.png").write_bytes(images[128])
+    (root / "assets" / "bandsplit.png").write_bytes(png(512))
+    (root / "src" / "bandsplit" / "ui" / "logo.png").write_bytes(images[128])
     print("ok")
 
 

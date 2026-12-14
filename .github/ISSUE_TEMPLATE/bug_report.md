@@ -12,6 +12,6 @@ labels: bug
 2.
 
 ### Система
-- Версія StemDeck:
+- Версія BandSplit:
 - Windows:
 - Відеокарта:

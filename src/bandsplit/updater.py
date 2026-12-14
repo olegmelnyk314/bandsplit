@@ -20,11 +20,11 @@ from .i18n import tr
 log = logging.getLogger(__name__)
 
 REPO = selfinstall.REPO
-# STEMDECK_UPDATE_URL — лише для тестів (локальний «реліз»)
-LATEST_URL = os.environ.get("STEMDECK_UPDATE_URL") or f"https://api.github.com/repos/{REPO}/releases/latest"
-ASSET_NAME = "StemDeck.exe"
+# BANDSPLIT_UPDATE_URL — лише для тестів (локальний «реліз»)
+LATEST_URL = os.environ.get("BANDSPLIT_UPDATE_URL") or f"https://api.github.com/repos/{REPO}/releases/latest"
+ASSET_NAME = "BandSplit.exe"
 CHECK_EVERY = 6 * 3600
-UA = f"StemDeck/{__version__} (+https://github.com/{REPO})"
+UA = f"BandSplit/{__version__} (+https://github.com/{REPO})"
 
 
 def _get_json(url: str) -> dict:
@@ -100,7 +100,7 @@ class Updater:
         st = self.state
         folder = paths.home() / "updates"
         folder.mkdir(parents=True, exist_ok=True)
-        dest = folder / f"StemDeck-{st['version']}.exe"
+        dest = folder / f"BandSplit-{st['version']}.exe"
         part = dest.with_suffix(".part")
         self._set(status="downloading", progress=0.0, error=None)
         try:
@@ -130,7 +130,7 @@ class Updater:
     def apply(self) -> Path:
         """Ставить завантажений exe на місце поточного і запускає його. Після цього процес треба закрити."""
         if not selfinstall.frozen():
-            raise RuntimeError(tr("Оновлення встановлюється лише у зібраній програмі (StemDeck.exe)."))
+            raise RuntimeError(tr("Оновлення встановлюється лише у зібраній програмі (BandSplit.exe)."))
         if self.state.get("status") != "ready" or not self._file or not self._file.is_file():
             raise RuntimeError(tr("Оновлення ще не завантажено."))
         target = selfinstall.installed_exe() if selfinstall.is_installed() else selfinstall.current_exe()

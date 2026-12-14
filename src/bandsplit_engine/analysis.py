@@ -76,3 +76,59 @@ def click_track(beats: list[float], length: int, sr: int, bpm: float) -> np.ndar
         end = min(length, start + dur)
         out[start:end] += snd[: end - start]
     return np.stack([out, out])
+
+
+# ------------------------------------------------------------ присутність ---
+# Модель поділу завжди видає всі доріжки, навіть якщо інструмента в пісні немає (тоді там лише
+# «просочування» інших інструментів). Міряємо, наскільки доріжка гучна відносно всього міксу
+# в кожні пів секунди: справжній інструмент звучить на −3…−12 дБ від міксу, просочування — на −25 дБ і тихіше.
+PRESENCE_HOP_S = 0.5
+PRESENCE_REL_DB = -18.0  # кадр «активний», якщо доріжка не тихіша за мікс більш ніж на 18 дБ
+PRESENCE_ABS_DB = -45.0  # і сама не майже тиша
+PRESENCE_MIN_S = 8.0  # інструмент є, якщо активний сумарно хоча б 8 с…
+PRESENCE_MIN_FRACTION = 0.04  # …і хоча б 4 % пісні
+
+
+def _frame_rms(x: np.ndarray, hop: int) -> np.ndarray:
+    mono = x.mean(axis=0) if x.ndim == 2 else x
+    n = max(1, len(mono) // hop)
+    mono = mono[: n * hop] if len(mono) >= hop else np.pad(mono, (0, hop - len(mono)))
+    return np.sqrt((mono.reshape(n, hop).astype(np.float64) ** 2).mean(axis=1) + 1e-12)
+
+
+def presence(stems: dict[str, np.ndarray], mix: np.ndarray, sr: int) -> dict[str, dict]:
+    """{назва: {"present": bool, "active": секунди, "segments": [[початок, кінець], ...]}}"""
+    hop = int(sr * PRESENCE_HOP_S)
+    mix_rms = _frame_rms(mix, hop)
+    duration = len(mix_rms) * PRESENCE_HOP_S
+    need = min(PRESENCE_MIN_S, 0.25 * duration)  # для коротких фрагментів — чверть тривалості
+    out = {}
+    for name, data in stems.items():
+        rms = _frame_rms(data, hop)[: len(mix_rms)]
+        rel = 20 * np.log10(rms / mix_rms[: len(rms)])
+        active = (rel > PRESENCE_REL_DB) & (20 * np.log10(rms) > PRESENCE_ABS_DB)
+        # згладжування: одиночні «спалахи» просочування не рахуємо (медіана по 3 кадрах)
+        if len(active) >= 3:
+            padded = np.pad(active.astype(np.int8), 1, mode="edge")
+            active = (padded[:-2] + padded[1:-1] + padded[2:]) >= 2
+        seconds = float(active.sum()) * PRESENCE_HOP_S
+        present = seconds >= need and seconds >= PRESENCE_MIN_FRACTION * duration
+        out[name] = {"present": bool(present), "active": round(seconds, 1), "segments": _segments(active)}
+    return out
+
+
+def _segments(active: np.ndarray, gap_s: float = 2.0, min_s: float = 3.0) -> list[list[float]]:
+    """Активні кадри → відрізки часу: проміжки до 2 с заповнюємо, відрізки коротші за 3 с відкидаємо."""
+    segs: list[list[float]] = []
+    start = None
+    for i, a in enumerate(list(active) + [False]):
+        if a and start is None:
+            start = i
+        elif not a and start is not None:
+            s, e = start * PRESENCE_HOP_S, i * PRESENCE_HOP_S
+            if segs and s - segs[-1][1] <= gap_s:
+                segs[-1][1] = e
+            else:
+                segs.append([s, e])
+            start = None
+    return [[round(s, 1), round(e, 1)] for s, e in segs if e - s >= min_s][:200]
