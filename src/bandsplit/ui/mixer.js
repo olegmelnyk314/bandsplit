@@ -213,6 +213,11 @@ function viewOf(duration, view) {
   return view && view.b > view.a ? { a: view.a, b: view.b } : { a: 0, b: duration };
 }
 
+/** Значення CSS-змінної поточної теми (для малювання на canvas). */
+function themeVar(name, fallback = "") {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+}
+
 function drawWave(canvas, peaks, color, alpha = 1, widthPx = null, view = null, duration = 0) {
   if (widthPx) canvas.style.width = widthPx + "px";
   const { w, h, dpr, ctx } = fitCanvas(canvas);
@@ -249,6 +254,7 @@ function drawWave(canvas, peaks, color, alpha = 1, widthPx = null, view = null, 
 }
 
 function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0, view = null) {
+  const fg = themeVar("--fg-rgb", "255, 255, 255"), label = themeVar("--muted", "#a69d8f");
   const { w, h, dpr, ctx } = fitCanvas(canvas);
   ctx.clearRect(0, 0, w, h);
   const vw = viewOf(duration, view);
@@ -265,14 +271,14 @@ function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0, view = null
       const pos = i - downbeat;
       const isBar = ((pos % meter) + meter) % meter === 0;
       const barNo = Math.floor(pos / meter) + 1;
-      ctx.strokeStyle = isBar ? "rgba(255,255,255,.28)" : "rgba(255,255,255,.08)";
+      ctx.strokeStyle = isBar ? `rgba(${fg},.32)` : `rgba(${fg},.1)`;
       if (!isBar && barPx < 26 * dpr) continue;
       ctx.beginPath();
       ctx.moveTo(bx, isBar ? h * 0.45 : h * 0.72);
       ctx.lineTo(bx, h);
       ctx.stroke();
       if (isBar && barNo >= 1 && (barNo - 1) % every === 0) {
-        ctx.fillStyle = "rgba(200,206,220,.75)";
+        ctx.fillStyle = label;
         ctx.fillText(String(barNo), bx + 4 * dpr, h * 0.38);
       }
     }
@@ -281,9 +287,9 @@ function drawRuler(canvas, duration, beats, meter = 4, downbeat = 0, view = null
     const stepS = span > 300 ? 30 : span > 120 ? 15 : span > 40 ? 5 : span > 12 ? 2 : 1;
     for (let t = Math.ceil(vw.a / stepS) * stepS; t < vw.b; t += stepS) {
       const bx = Math.round(x(t)) + 0.5;
-      ctx.strokeStyle = "rgba(255,255,255,.25)";
+      ctx.strokeStyle = `rgba(${fg},.28)`;
       ctx.beginPath(); ctx.moveTo(bx, h * 0.5); ctx.lineTo(bx, h); ctx.stroke();
-      ctx.fillStyle = "rgba(200,206,220,.75)";
+      ctx.fillStyle = label;
       ctx.fillText(fmtTime(t, false), bx + 4 * dpr, h * 0.32);
     }
   }

@@ -31,6 +31,11 @@ RUNTIME_VERSION = 1  # збільшити, якщо змінився склад 
 UV_VERSION = "0.13.15"
 UV_URL = f"https://github.com/astral-sh/uv/releases/download/{UV_VERSION}/uv-x86_64-pc-windows-msvc.zip"
 PYTHON_VERSION = "3.12"
+# Офіційна збірка python.org (пакет NuGet): усі її exe/dll/pyd підписані Python Software Foundation.
+# Збірку, яку ставить uv (python-build-standalone), не підписано — Smart App Control у Windows 11 її блокує.
+PYTHON_ORG_VERSION = "3.12.10"
+PYTHON_ORG_URL = "https://api.nuget.org/v3-flatcontainer/python/3.12.10/python.3.12.10.nupkg"
+PYTHON_ORG_SHA256 = "0eb85c2dfccccf1b17352de4c397f69194035b7d37149eacc16f1147d93de3b8"
 TORCH_VERSION = "2.7.1"
 TORCH_INDEX = "https://download.pytorch.org/whl/{flavor}"
 BASIC_PITCH = "basic-pitch==0.4.0"
@@ -61,6 +66,8 @@ def size_text(gb: float) -> str:
 
 
 CERT_ERROR = N_("Антивірус або мережа блокує завантаження (помилка сертифіката). Тимчасово вимкніть перевірку HTTPS в антивірусі й спробуйте ще раз.")
+SAC_ERROR = N_("Windows не дає запустити компоненти BandSplit: увімкнено «Розумне керування програмами» (Smart App Control). Воно блокує бібліотеки без цифрового підпису, а саме такі Python і PyTorch, на яких працює поділ.\n\nЩоб встановити BandSplit, його треба вимкнути: Безпека Windows → Керування програмами та браузером → Параметри розумного керування програмами → Вимкнути. Потім натисніть «Спробувати ще раз».\n\nВажливо: на деяких версіях Windows увімкнути цю функцію назад можна лише перевстановленням Windows. Антивірус Microsoft Defender при цьому працює як і раніше.")
+SAC_MARKERS = ("c0e90002", "bad image")  # STATUS_..._CODE_INTEGRITY: Smart App Control заблокував DLL
 NO_INTERNET = N_("Немає з'єднання з інтернетом (або його блокує антивірус чи фаєрвол). Перевірте інтернет і натисніть «Спробувати ще раз» — вже завантажене не пропаде.")
 
 
@@ -114,6 +121,11 @@ def detect_gpu() -> GpuInfo:
 # ------------------------------------------------------------------ стан ---
 def env_dir() -> Path:
     return paths.runtime_dir() / "env"
+
+
+def base_python() -> Path:
+    """Базовий Python (python.org), з якого зроблено робоче середовище."""
+    return paths.runtime_dir() / "python-org" / PYTHON_ORG_VERSION / "python.exe"
 
 
 def env_python() -> Path:
@@ -321,12 +333,61 @@ class Installer:
             raise RuntimeError(tr("Завантажений файл пошкоджений — спробуйте ще раз."))
 
     def _install_python(self) -> None:
-        self._uv(["python", "install", PYTHON_VERSION])
+        if base_python().is_file():
+            return
+        target = base_python().parent
+        target.parent.mkdir(parents=True, exist_ok=True)
+        pkg = target.parent / f"python-{PYTHON_ORG_VERSION}.nupkg"
+        self._send(line=tr("Завантажую Python {v} з python.org…", v=PYTHON_ORG_VERSION))
+        self._download(PYTHON_ORG_URL, pkg)
+        if hashlib.sha256(pkg.read_bytes()).hexdigest() != PYTHON_ORG_SHA256:
+            pkg.unlink(missing_ok=True)
+            raise RuntimeError(tr("Завантажений файл пошкоджений — спробуйте ще раз."))
+        tmp = target.with_name(target.name + ".part")
+        shutil.rmtree(tmp, ignore_errors=True)
+        with zipfile.ZipFile(pkg) as zf:  # у пакеті Python лежить у tools/
+            for info in zf.infolist():
+                name = info.filename.replace("\\", "/")
+                if not name.startswith("tools/") or name.endswith("/"):
+                    continue
+                dest = tmp / name[len("tools/"):]
+                if ".." in Path(name).parts:
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(dest, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        pkg.unlink(missing_ok=True)
+        if not (tmp / "python.exe").is_file():
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise RuntimeError(tr("Завантажений файл пошкоджений — спробуйте ще раз."))
+        shutil.rmtree(target, ignore_errors=True)
+        tmp.rename(target)
+        self._send(line=tr("Встановлено Python {v} (python.org)", v=PYTHON_ORG_VERSION))
 
     def _make_env(self) -> None:
         if env_python().is_file():
             return
-        self._uv(["venv", str(env_dir()), "--python", PYTHON_VERSION, "--seed"])
+        # стандартний venv самого Python: Scripts\python.exe — копія підписаного лаунчера python.org
+        shutil.rmtree(env_dir(), ignore_errors=True)
+        try:
+            proc = subprocess.run(
+                [str(base_python()), "-m", "venv", str(env_dir())],
+                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                env=_uv_env(), timeout=600, **no_window(),
+            )
+        except OSError as exc:  # 4551 / 1260 — запуск заблокувала політика Windows (Smart App Control тощо)
+            log.error("venv: %s", exc)
+            if getattr(exc, "winerror", None) in (4551, 1260, 225):
+                raise RuntimeError(tr(SAC_ERROR)) from exc
+            raise
+        out = (proc.stdout + proc.stderr).strip()
+        for line in out.splitlines()[-5:]:
+            self._send(line=line)
+        if proc.returncode != 0 or not env_python().is_file():
+            log.error("venv: %s", out[-2000:])
+            if any(k in out.lower() for k in SAC_MARKERS) or proc.returncode in (0xC0E90002, -1058471934):
+                raise RuntimeError(tr(SAC_ERROR))
+            raise RuntimeError(tr("Помилка встановлення:") + "\n" + "\n".join(out.splitlines()[-6:]))
 
     def _install_torch(self) -> None:
         index = TORCH_INDEX.format(flavor=self.gpu.flavor)
@@ -424,6 +485,8 @@ class Installer:
         if code != 0:
             out = stdout + "\n" + stderr
             tail = "\n".join(out.strip().splitlines()[-8:])
+            if any(k in out.lower() for k in SAC_MARKERS) or (smart_app_control() == "on" and "dll load failed" in out.lower()):
+                raise RuntimeError(tr(SAC_ERROR) + "\n\n" + tail)
             if "Visual C++" in out or "WinError 126" in out:
                 msg = tr("PyTorch не запускається: у Windows бракує бібліотек Microsoft Visual C++. Встановіть їх з офіційного сайту Microsoft ({url}), потім натисніть «Спробувати ще раз».", url=VC_REDIST_URL)
                 raise RuntimeError(msg + "\n\n" + tail)
@@ -481,6 +544,8 @@ class Installer:
         self._check_cancel()
         if code != 0:
             text = "\n".join(tail).lower()
+            if any(k in text for k in SAC_MARKERS):
+                raise RuntimeError(tr(SAC_ERROR) + "\n\n" + "\n".join(tail[-2:]))
             if any(k in text for k in ("certificate", "unknownissuer", "invalid peer", "tls handshake")):
                 raise RuntimeError(tr(CERT_ERROR) + "\n\n" + "\n".join(tail[-3:]))
             if any(k in text for k in ("error sending request", "dns error", "timed out", "connection", "network")):
@@ -539,6 +604,18 @@ def ensure_whisper() -> None:
         raise RuntimeError(tr("Помилка встановлення:") + "\n" + tail)
 
 
+def smart_app_control() -> str | None:
+    """Стан «Розумного керування програмами» Windows 11: on | eval | off (None — невідомо / немає)."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\CI\Policy") as key:
+            value, _ = winreg.QueryValueEx(key, "VerifiedAndReputablePolicyState")
+        return {0: "off", 1: "on", 2: "eval"}.get(int(value))
+    except (OSError, ValueError, ImportError):
+        return None
+
+
 def status() -> dict:
     stamp = read_stamp()
     gpu = detect_gpu()
@@ -550,6 +627,7 @@ def status() -> dict:
             "cpu_size": size_text(FLAVOR_DOWNLOAD_GB["cpu"]), "disk": size_text(FLAVOR_DISK_GB[gpu.flavor]),
         },
         "home": str(paths.home()),
+        "sac": smart_app_control(),
     }
 
 

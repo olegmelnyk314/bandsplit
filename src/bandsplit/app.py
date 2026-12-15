@@ -48,7 +48,11 @@ def main() -> None:
         log.info("BandSplit уже запущено — показую наявне вікно")
         return
     if selfinstall.frozen():
-        threading.Thread(target=selfinstall.cleanup_stale_bundles, name="temp-cleanup", daemon=True).start()
+        # не одразу: після оновлення стара копія ще закривається й сама видаляє свою папку _MEI…;
+        # якщо прибирати її одночасно, стара покаже «Failed to remove temporary directory»
+        cleanup = threading.Timer(90, selfinstall.cleanup_stale_bundles)
+        cleanup.daemon = True  # не тримати процес після закриття вікна
+        cleanup.start()
     if not selfinstall.frozen():
         _set_app_id()  # у режимі розробки інакше в панелі задач буде значок python.exe
     server = MediaServer(paths.ui_dir(), lambda: settings.library)

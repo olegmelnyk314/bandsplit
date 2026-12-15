@@ -182,7 +182,8 @@ def cleanup_stale_bundles(temp: Path | None = None) -> int:
     removed = 0
     for d in temp.glob("_MEI*"):
         try:
-            if not d.is_dir() or d.resolve() == own or time.time() - d.stat().st_mtime < 120:
+            # свіжі папки не чіпаємо: їх, можливо, саме зараз видаляє копія, що закривається
+            if not d.is_dir() or d.resolve() == own or time.time() - d.stat().st_mtime < 600:
                 continue
             # наша збірка: pywebview + pythonnet + Python 3.13 (або мітка BandSplit)
             ours = (d / "bandsplit_build.txt").is_file() or all(

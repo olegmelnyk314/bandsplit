@@ -35,7 +35,7 @@ function drawChordLane(canvas, list, duration, semi, flats, current = -1, view =
     const name = chordName(label, semi, flats);
     const tw = ctx.measureText(name).width;
     if (x1 - x0 > tw + 8 * dpr) {
-      ctx.fillStyle = i === current ? "#fff" : "rgba(230,232,240,.85)";
+      ctx.fillStyle = i === current ? themeVar("--ink", "#fff") : themeVar("--text", "#e6e8f0");
       ctx.fillText(name, x0 + 5 * dpr, h / 2);
     }
   });

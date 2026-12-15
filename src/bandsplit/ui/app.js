@@ -408,6 +408,7 @@ function viewSetup() {
     ${st.error ? `<div class="alert">${esc(st.error)}</div>
       <div style="display:flex;gap:10px;margin:16px 0 8px;flex-wrap:wrap">
         <button class="btn primary" id="btn-install">${icon("refresh")}${esc(t("Спробувати ще раз"))}</button>
+        ${/Smart App Control/.test(st.error) ? `<button class="btn" id="btn-sac">${icon("settings")}${esc(t("Відкрити налаштування Windows"))}</button>` : ""}
         <button class="btn" id="btn-report">${icon("bug")}${esc(t("Повідомити про проблему"))}</button>
       </div>` : ""}
     ${step ? `
@@ -492,6 +493,7 @@ function bindMain() {
   const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
   on("#btn-install", () => install($("#force-cpu")?.checked, $("#desktop-link") ? $("#desktop-link").checked : true));
   on("#btn-install-cancel", () => api("runtime_cancel"));
+  on("#btn-sac", () => api("open_app_control"));
   on("#btn-pick", (e) => { e.stopPropagation(); pickFiles(); });
   on("#dropzone", pickFiles);
   on("#btn-cancel-job", () => api("cancel_job", S.jobId));
@@ -1678,6 +1680,13 @@ function curScale() {
   return s === "auto" || s == null ? autoScale() : +s;
 }
 function uiZoom() { return S.zoom || 1; }
+const THEMES = { studio: N_("Студія"), light: N_("Світла"), neon: N_("Неон") };
+function applyTheme() {
+  const th = S.settings?.theme || "studio";
+  if (th === "studio") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = th;
+  window.dispatchEvent(new Event("resize")); // хвилі, лінійку й акорди перемалювати новими кольорами
+}
 function applyScale() {
   const z = curScale();
   if (z === S.zoom) return;
@@ -1723,6 +1732,9 @@ function showSettings() {
       <div class="seg" id="set-lang">${[["auto", t("Як у Windows")], ...LANGS].map(([v, name]) => `<button data-v="${v}" class="${(s.language || "auto") === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
     <div class="field"><label>${esc(t("Папка бібліотеки (куди зберігаються розібрані пісні)"))}</label>
       <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">${esc(t("Змінити…"))}</button></div></div>
+    <div class="field"><label>${esc(t("Оформлення"))}</label>
+      <div class="theme-pick" id="set-theme">${Object.entries(THEMES).map(([k, name]) =>
+        `<button data-v="${k}" class="${(s.theme || "studio") === k ? "on" : ""}"><i class="${k}"></i>${esc(t(name))}</button>`).join("")}</div></div>
     <div class="field"><label>${esc(t("Масштаб інтерфейсу"))}</label>
       <div class="seg" id="set-scale">${[["auto", t("Авто ({n}%)", { n: Math.round(autoScale() * 100) })], ...SCALES.map((v) => [v, `${Math.round(v * 100)}%`])].map(([v, name]) =>
         `<button data-v="${v}" class="${String(s.scale ?? "auto") === String(v) ? "on" : ""}">${esc(name)}</button>`).join("")}</div>
@@ -1768,6 +1780,11 @@ function showSettings() {
     const dir = await api("pick_library_dir");
     if (dir) { S.settings = await api("save_settings", { library_dir: dir }); $("#set-lib", body).value = S.settings.library_resolved; await reloadLibrary(); }
   };
+  $$("#set-theme button", body).forEach((b) => (b.onclick = async () => {
+    S.settings = await api("save_settings", { theme: b.dataset.v });
+    applyTheme();
+    $$("#set-theme button", body).forEach((x) => x.classList.toggle("on", x === b));
+  }));
   $$("#set-scale button", body).forEach((b) => (b.onclick = async () => {
     await setScale(b.dataset.v === "auto" ? "auto" : +b.dataset.v, false);
   }));
@@ -1956,6 +1973,7 @@ async function start() {
   S.app = d.app || {};
   S.update = d.update || {};
   await loadLang(S.settings.lang);
+  applyTheme();
   setView(S.runtime.ready ? "home" : "setup");
   renderAll();
   setInterval(poll, 500);

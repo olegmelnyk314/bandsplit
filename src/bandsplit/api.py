@@ -203,6 +203,15 @@ class Api:
         return True
 
     @_result
+    def open_app_control(self) -> bool:
+        """«Безпека Windows → Керування програмами та браузером» (там Smart App Control)."""
+        try:
+            os.startfile("windowsdefender://appbrowser/")  # noqa: S606 — фіксована адреса, не ввід користувача
+        except OSError:
+            os.startfile("windowsdefender:")
+        return True
+
+    @_result
     def open_logs(self) -> bool:
         open_path(paths.logs_dir())
         return True

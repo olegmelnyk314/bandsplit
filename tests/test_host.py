@@ -119,6 +119,10 @@ class LibraryLimitTests(unittest.TestCase):
             self.assertEqual((s.data["scale"], s.data["library_limit_gb"]), (1.15, 20))
             s.update({"scale": "auto"})
             self.assertEqual(s.data["scale"], "auto")
+            self.assertEqual(s.data["theme"], "studio")
+            s.update({"theme": "neon"})
+            s.update({"theme": "rainbow"})
+            self.assertEqual(s.data["theme"], "neon")
 
     def test_old_ui_scale_migrates(self):
         with tempfile.TemporaryDirectory() as tmp:

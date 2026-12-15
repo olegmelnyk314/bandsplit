@@ -44,7 +44,8 @@ DEFAULTS = {
     "language": "auto",  # auto | uk | ru | en
     "check_updates": True,
     "skipped_version": "",
-    "scale": "auto",  # масштаб інтерфейсу: "auto" (за розміром вікна) або одне з SCALES
+    "scale": "auto",
+    "theme": "studio",  # оформлення: studio (темна) | light | neon  # масштаб інтерфейсу: "auto" (за розміром вікна) або одне з SCALES
     "library_limit_gb": 5,  # 0 — без ліміту; понад ліміт найдавніше відкриті пісні йдуть у Кошик
     "tour": {"home": False, "song": False},  # чи вже показано знайомство
     # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
@@ -52,6 +53,7 @@ DEFAULTS = {
 }
 METRO_SOUNDS = ("click", "wood", "beep", "cowbell")
 SCALES = (0.8, 0.9, 1.0, 1.15, 1.3)
+THEMES = ("studio", "light", "neon")
 LANGUAGES = ("auto", "uk", "ru", "en")
 
 
@@ -117,6 +119,8 @@ class Settings:
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):
                 self.data[key] = value[:40]
+            elif key == "theme" and value in THEMES:
+                self.data[key] = value
             elif key == "scale" and (value == "auto" or value in SCALES):
                 self.data[key] = value if value == "auto" else float(value)
             elif key == "library_limit_gb" and value in (0, 2, 5, 10, 20, 50):
