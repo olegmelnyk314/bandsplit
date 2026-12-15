@@ -35,6 +35,14 @@ TORCH_VERSION = "2.7.1"
 TORCH_INDEX = "https://download.pytorch.org/whl/{flavor}"
 BASIC_PITCH = "basic-pitch==0.4.0"
 # Розпізнавання слів (Whisper) — ставиться лише за потреби, коли людина вперше натисне «Розпізнати слова»
+# Бібліотеки Visual C++ для PyTorch: на «чистому» Windows їх немає (WinError 126 при import torch).
+# Пакет з PyPI кладе офіційні DLL Microsoft у середовище; ми копіюємо їх ще й у torch\lib,
+# бо torch шукає залежності лише у своїх папках і System32.
+MSVC_PKG = "msvc-runtime==14.51.36231"
+MSVC_DLLS = ("msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll",
+             "msvcp140_codecvt_ids.dll", "vcruntime140.dll", "vcruntime140_1.dll", "concrt140.dll", "vcomp140.dll")
+VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+
 WHISPER_PKGS = ["openai-whisper==20250625", "tiktoken>=0.7", "more-itertools>=10"]
 WHISPER_MODELS = {"en": ("small.en.pt", 461), "multi": ("small.pt", 461)}  # файл, МБ
 
@@ -110,6 +118,30 @@ def env_dir() -> Path:
 
 def env_python() -> Path:
     return env_dir() / "Scripts" / "python.exe"
+
+
+def provide_msvc_dlls() -> int:
+    """Копіює DLL Visual C++ (з пакета msvc-runtime) поруч із DLL PyTorch. Повертає, скільки скопійовано."""
+    torch_lib = env_dir() / "Lib" / "site-packages" / "torch" / "lib"
+    if not torch_lib.is_dir():
+        return 0
+    sources = [env_dir(), env_dir() / "Scripts", env_dir() / "Library" / "bin", env_dir() / "Lib" / "site-packages"]
+    copied = 0
+    for name in MSVC_DLLS:
+        if (torch_lib / name).exists():
+            continue
+        for folder in sources:
+            src = folder / name
+            if src.is_file():
+                try:
+                    shutil.copy2(src, torch_lib / name)
+                    copied += 1
+                except OSError as exc:
+                    log.warning("Не вдалося скопіювати %s: %s", name, exc)
+                break
+    if copied:
+        log.info("Бібліотеки Visual C++ скопійовано в torch\\lib: %d", copied)
+    return copied
 
 
 def uv_exe() -> Path:
@@ -315,15 +347,28 @@ class Installer:
         ])
         self._check_cancel()
         self._uv(["pip", "install", "--python", str(env_python()), "--no-deps", BASIC_PITCH])
+        self._check_cancel()
+        try:
+            self._uv(["pip", "install", "--python", str(env_python()), "--no-deps", MSVC_PKG])
+        except Exception as exc:  # noqa: BLE001 — не критично, якщо Visual C++ уже стоїть у системі
+            log.warning("msvc-runtime не встановлено: %s", exc)
+        n = provide_msvc_dlls()
+        if n:
+            self._send(line=tr("Додано бібліотеки Visual C++ для PyTorch: {n}", n=n))
 
     def _verify(self) -> None:
+        provide_msvc_dlls()
         proc = subprocess.run(
             [str(env_python()), "-m", "bandsplit_engine", "check"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=engine_env(), timeout=300, **no_window(),
         )
         if proc.returncode != 0:
-            tail = "\n".join((proc.stdout + proc.stderr).strip().splitlines()[-8:])
+            out = proc.stdout + proc.stderr
+            tail = "\n".join(out.strip().splitlines()[-8:])
+            if "Visual C++" in out or "WinError 126" in out:
+                msg = tr("PyTorch не запускається: у Windows бракує бібліотек Microsoft Visual C++. Встановіть їх з офіційного сайту Microsoft ({url}), потім натисніть «Спробувати ще раз».", url=VC_REDIST_URL)
+                raise RuntimeError(msg + "\n\n" + tail)
             raise RuntimeError(tr("Перевірка компонентів не пройшла:") + "\n" + tail)
         self._check_info = json.loads(proc.stdout.strip().splitlines()[-1])
         if self.gpu.flavor != "cpu" and not self._check_info.get("cuda"):

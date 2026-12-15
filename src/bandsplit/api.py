@@ -155,7 +155,7 @@ class Api:
             self._events.clear()
         out: dict = {"events": events}
         kinds = {e.get("type") for e in events}
-        if "queue" in kinds or self._queue.busy():
+        if "queue" in kinds or self._queue.busy() or self._queue.has_finished():
             out["queue"] = self._queue.snapshot()
         if "library" in kinds:
             out["library"] = library.list_songs(self._settings.library)
@@ -315,6 +315,7 @@ class Api:
     def delete_song(self, song_id: str) -> list[dict]:
         d = library.song_dir(self._settings.library, song_id)
         move_to_recycle_bin(d)
+        self._queue.forget_song(song_id)
         self._push({"type": "library"})
         return library.list_songs(self._settings.library)
 

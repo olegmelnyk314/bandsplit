@@ -200,15 +200,22 @@ function drawWave(canvas, peaks, color, alpha = 1, widthPx = null, view = null, 
   const vw = duration ? viewOf(duration, view) : { a: 0, b: 1 };
   const f0 = duration ? vw.a / duration : 0, f1 = duration ? vw.b / duration : 1;
   const norm = maxPeak > 0 ? Math.min(4, 0.95 / maxPeak) : 1; // тихі доріжки трохи підсилюємо візуально
-  ctx.globalAlpha = alpha;
+  // Лінійна шкала (не корінь): видно, де тихіше, а де голосніше. Світла «тінь» — пік,
+  // насичений стовпчик — середній рівень у цьому шматочку.
   ctx.fillStyle = color;
+  const room = mid - 4 * dpr;
   for (let i = 0; i < n; i++) {
     const from = Math.min(peaks.length - 1, Math.floor((f0 + (i / n) * (f1 - f0)) * peaks.length));
     const to = Math.max(from + 1, Math.floor((f0 + ((i + 1) / n) * (f1 - f0)) * peaks.length));
-    let v = 0;
-    for (let k = from; k < to; k++) if (peaks[k] > v) v = peaks[k];
-    const amp = Math.max(dpr, Math.sqrt(Math.min(1, v * norm)) * (mid - 6 * dpr));
-    ctx.fillRect(i * step, mid - amp, bar, amp * 2);
+    let v = 0, sum = 0;
+    for (let k = from; k < to; k++) { if (peaks[k] > v) v = peaks[k]; sum += peaks[k]; }
+    const avg = sum / (to - from);
+    const peak = Math.max(dpr * 0.5, Math.min(1, v * norm) * room);
+    const body = Math.max(dpr * 0.5, Math.min(1, avg * norm) * 0.85 * room);
+    ctx.globalAlpha = alpha * 0.35;
+    ctx.fillRect(i * step, mid - peak, bar, peak * 2);
+    ctx.globalAlpha = alpha;
+    ctx.fillRect(i * step, mid - body, bar, body * 2);
   }
   ctx.globalAlpha = 1;
 }

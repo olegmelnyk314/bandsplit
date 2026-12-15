@@ -290,7 +290,7 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px;
 #drop-overlay small { display: block; font: 400 14px var(--font); color: var(--muted); margin-top: 8px; }
 
 .kbd { font: 600 11px var(--mono); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--muted); }
-.shortcuts { color: var(--faint); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; padding: 0 32px 18px; }
+.shortcuts { color: var(--faint); font-size: 11.5px; display: flex; gap: 6px 14px; flex-wrap: wrap; padding: 2px 32px 10px; }
 
 /* «жива» смуга під час довгих кроків, щоб було видно, що робота йде */
 .progress.live b { background-image: linear-gradient(110deg, rgba(255,255,255,0) 35%, rgba(255,255,255,.28) 50%, rgba(255,255,255,0) 65%), var(--grad); background-size: 200% 100%, 100% 100%; animation: shimmer 1.6s linear infinite; }
@@ -483,3 +483,15 @@ details.advanced[open] > summary { margin-bottom: 12px; }
 h2 .badge.beta { font-size: 10px; }
 .beta-note { margin: 0 0 10px; color: var(--muted); font-size: 12.5px; }
 .beta-note .badge { margin: 0 6px 0 0; }
+
+/* 23: загальна гучність — помітна */
+.tgroup.master-vol { margin-left: auto; gap: 8px; padding: 4px 10px; }
+.tgroup.master-vol svg { width: 18px; height: 18px; color: var(--accent); }
+.tgroup.master-vol input[type=range] { width: 130px; }
+.tgroup.master-vol .speed-val { min-width: 38px; text-align: right; }
+/* 24: більші кнопки зуму й курсора */
+.ruler-row .hint.zoom-ctl { gap: 6px; }
+.zbtn { min-width: 30px; height: 28px; font-size: 15px; border-radius: 8px; }
+.zbtn.wide { font-size: 12px; padding: 0 9px; }
+.zbtn.ico svg { width: 17px; height: 17px; }
+.zsep { height: 20px; }

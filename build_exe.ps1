@@ -26,6 +26,8 @@ Copy-Item "src\bandsplit_engine\*.py" $engineSrc
 
 $version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import bandsplit; print(bandsplit.__version__)").Trim()
 & .venv\Scripts\python.exe tools\version_info.py | Out-Null
+# мітка збірки всередині exe: за нею нова копія впізнає «чужі» розпаковані файли (див. tools\entry.py)
+[IO.File]::WriteAllText("$PSScriptRoot\build\bandsplit_build.txt", $version)
 
 & .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --onefile --windowed `
     --name BandSplit `
@@ -36,6 +38,7 @@ $version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src')
     --add-data "$PSScriptRoot\src\bandsplit\ui;bandsplit\ui" `
     --add-data "$PSScriptRoot\src\bandsplit\runtime_requirements.txt;bandsplit" `
     --add-data "$PSScriptRoot\build\engine_src;engine\bandsplit_engine" `
+    --add-data "$PSScriptRoot\build\bandsplit_build.txt;." `
     --exclude-module bandsplit_engine `
     --exclude-module tkinter `
     --distpath $Dist --workpath build --specpath build `

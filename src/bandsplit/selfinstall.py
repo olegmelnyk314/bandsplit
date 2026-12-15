@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import __version__, paths
@@ -170,6 +171,37 @@ def cleanup_old() -> None:
                     pass
 
 
+def cleanup_stale_bundles(temp: Path | None = None) -> int:
+    """Прибирає тимчасові папки _MEI… від минулих запусків BandSplit, які не змогли видалитись
+    (так буває після оновлення зі старих версій). Чужі папки й ті, що зараз використовуються, не чіпає.
+    Повертає, скільки папок прибрано."""
+    temp = Path(temp or os.environ.get("TEMP") or os.environ.get("TMP") or "")
+    if not temp.is_dir():
+        return 0
+    own = Path(getattr(sys, "_MEIPASS", "") or ".").resolve()
+    removed = 0
+    for d in temp.glob("_MEI*"):
+        try:
+            if not d.is_dir() or d.resolve() == own or time.time() - d.stat().st_mtime < 120:
+                continue
+            # наша збірка: pywebview + pythonnet + Python 3.13 (або мітка BandSplit)
+            ours = (d / "bandsplit_build.txt").is_file() or all(
+                (d / n).exists() for n in ("webview", "pythonnet", "clr_loader", "python313.dll"))
+            if not ours:
+                continue
+            # якщо Python ще працює з цієї папки, python313.dll не видалиться — тоді не чіпаємо зовсім
+            dll = d / "python313.dll"
+            if dll.exists():
+                dll.unlink()
+            shutil.rmtree(d)
+            removed += 1
+        except OSError:
+            continue
+    if removed:
+        log.info("Прибрано залишки тимчасових папок: %d", removed)
+    return removed
+
+
 def install(desktop: bool = True) -> Path:
     """Копіює exe і робить ярлики. Повертає шлях встановленого exe."""
     if not frozen():
@@ -197,6 +229,7 @@ def child_env() -> dict[str, str]:
     що вже розпакована, і шукатиме бібліотеки в папці СТАРОЇ копії — а та її видаляє при виході.
     Звідси «Cannot find Microsoft.Web.WebView2.Core.dll» після оновлення."""
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI", "_MEI"))}
+    env.pop("BANDSPLIT_RELAUNCHED", None)
     env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"  # офіційний спосіб PyInstaller ≥ 6.10
     mei = getattr(sys, "_MEIPASS", None)
     if mei and env.get("PATH"):

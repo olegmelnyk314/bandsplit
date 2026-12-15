@@ -25,6 +25,12 @@ const MODELS = {
 const BETA_FEATURES = ["drums_midi", "melody_midi", "tabs"];
 const betaBadge = () => `<span class="badge beta" title="${esc(t("Бета: розпізнається автоматично й поки часто неточно — звіряйтеся зі слухом."))}">${esc(t("бета"))}</span>`;
 
+const DEVICES = [
+  ["auto", N_("Авто"), N_("Авто: якщо є відеокарта NVIDIA — рахує на ній (у 5–20 разів швидше), інакше на процесорі.")],
+  ["cuda", N_("Відеокарта"), N_("Відеокарта (NVIDIA, CUDA): найшвидше. Нейромережа поділу дуже велика — на процесорі та сама пісня йде в рази довше.")],
+  ["cpu", N_("Процесор"), N_("Процесор: працює на будь-якому комп'ютері, але повільно (кілька хвилин на пісню). Корисно, якщо відеокарта зайнята або видає помилки.")],
+];
+
 const FEATURES = [
   ["analysis", N_("Темп, тональність і метроном"), N_("BPM, тональність, клік точно в такт пісні")],
   ["drums_midi", N_("Ноти ударних (MIDI)"), N_("Бочка, малий, хет — для DAW, MuseScore, Guitar Pro")],
@@ -192,8 +198,10 @@ function renderSidebar() {
   const info = S.runtime?.info;
   const chip = $("#gpu-chip");
   if (info) {
-    setHtml(chip, `<i class="led ${info.cuda ? "on" : ""}"></i><span>${esc(info.cuda ? info.gpu_name || "GPU" : t("Процесор (CPU)"))}</span>`);
-    chip.title = `torch ${info.torch}, demucs ${info.demucs}`;
+    // що реально рахуватиме: з налаштуванням «Процесор» — процесор, навіть якщо відеокарта є
+    const gpuOn = info.cuda && S.settings?.device !== "cpu";
+    setHtml(chip, `<i class="led ${gpuOn ? "on" : ""}"></i><span>${esc(gpuOn ? info.gpu_name || "GPU" : t("Процесор (CPU)"))}</span>`);
+    chip.title = `${gpuOn ? t("Поділ — на відеокарті") : info.cuda ? t("Поділ — на процесорі (обрано в налаштуваннях)") : t("Поділ — на процесорі")} · torch ${info.torch}, demucs ${info.demucs}`;
   } else {
     setHtml(chip, `<i class="led"></i><span>${esc(t("Компоненти не встановлено"))}</span>`);
   }
@@ -599,11 +607,19 @@ function renderSong() {
         <button class="tbtn sq" id="t-metro-set" title="${esc(t("Налаштування метронома"))}">${icon("settings")}</button>
       </div>
       <button class="tbtn sq" id="t-compare" title="${esc(t("Порівняти з оригіналом (O)"))}">${icon("compare")}</button>
-      <div class="tgroup" style="margin-left:auto" title="${esc(t("Загальна гучність"))}">
-        ${icon("headphones")}<input type="range" id="t-master" min="0" max="1" step="0.01" value="1" style="width:64px">
+      <div class="tgroup master-vol" title="${esc(t("Загальна гучність"))}">
+        ${icon("headphones")}<label>${esc(t("Гучність"))}</label>
+        <input type="range" id="t-master" min="0" max="1" step="0.01" value="1">
+        <span class="speed-val" id="t-master-val">100%</span>
       </div>
     </div>
 
+    <div class="shortcuts">
+      <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
+      <span><span class="kbd">L</span> ${esc(t("цикл"))}</span><span><span class="kbd">1</span>–<span class="kbd">9</span> ${esc(t("соло"))}</span>
+      <span><span class="kbd">K</span> ${esc(t("метроном"))}</span><span><span class="kbd">O</span> ${esc(t("оригінал"))}</span><span><span class="kbd">[</span><span class="kbd">]</span> ${esc(t("тон"))}</span>
+      <span><span class="kbd">+</span><span class="kbd">−</span><span class="kbd">0</span> ${esc(t("зум"))}</span><span><span class="kbd">V</span><span class="kbd">H</span> ${esc(t("виділення / рука"))}</span>
+    </div>
     <div class="tracks-wrap" id="tracks">
       <div class="ruler-row"><div class="hint zoom-ctl">
           <button class="zbtn" id="z-out" title="${esc(t("Віддалити (−)"))}">−</button>
@@ -632,11 +648,6 @@ function renderSong() {
       ${absentNote(data)}
       ${sheetCardHtml(p)}
       ${filesSection(data)}
-      <div class="shortcuts">
-        <span><span class="kbd">${esc(t("Пробіл"))}</span> ${esc(t("старт/пауза"))}</span><span><span class="kbd">←</span><span class="kbd">→</span> ±5 ${esc(t("с"))}</span>
-        <span><span class="kbd">L</span> ${esc(t("цикл"))}</span><span><span class="kbd">1</span>–<span class="kbd">9</span> ${esc(t("соло"))}</span>
-        <span><span class="kbd">K</span> ${esc(t("метроном"))}</span><span><span class="kbd">O</span> ${esc(t("оригінал"))}</span><span><span class="kbd">+</span><span class="kbd">−</span> ${esc(t("зум"))}</span><span>${esc(t("Протягніть по хвилі — виділити фрагмент для циклу"))}</span>
-      </div>
     </div>
   </section>`;
   bindSong(player, data, lanes);
@@ -794,7 +805,9 @@ function bindSong(player, data, lanes) {
     timeEl.innerHTML = `${fmtTime(tm)} <small>/ ${fmtTime(p.duration)}</small>`;
     const frac = Math.max(0, Math.min(1, (tm - view.a) / span)) * 100;
     laneEls.forEach((el) => (el.querySelector(".played").style.width = frac + "%"));
-    playBtn.innerHTML = icon(player.playing ? "pause" : "play");
+    // лише коли стан змінився: якщо міняти іконку щокадру, клік «губиться» (натиснули на стару, відпустили на нову)
+    const want = player.playing ? "pause" : "play";
+    if (playBtn.dataset.st !== want) { playBtn.dataset.st = want; playBtn.innerHTML = icon(want); }
     const L = player.loop;
     const vis = L.b > L.a && L.b > view.a && L.a < view.b;
     loopEl.hidden = !vis;
@@ -974,7 +987,10 @@ function bindSong(player, data, lanes) {
 
   const master = $("#t-master");
   setRangeFill(master);
-  master.oninput = () => { player.masterVol = +master.value; setRangeFill(master); player.applyVolumes(); };
+  master.oninput = () => {
+    player.masterVol = +master.value; setRangeFill(master); player.applyVolumes();
+    $("#t-master-val").textContent = Math.round(master.value * 100) + "%";
+  };
 
   // --- акорди й текст ---
   sheetUi = bindSheet(player, data, metro);
@@ -1382,8 +1398,11 @@ function showFeedback(kind = "bug", context = "") {
       { label: t("Відкрити GitHub і надіслати"), kind: "primary", icon: "external", fn: async () => {
         if (!need()) return false;
         const r = await collect();
+        if (r.truncated) { try { await navigator.clipboard.writeText(r.body); } catch { /* без буфера — лишається скорочений текст */ } }
         await api("open_url", r.url);
-        toast(t("Відкрито в браузері"), t("Перевірте текст і натисніть «Submit new issue»."), "ok", null, 7000);
+        toast(t("Відкрито в браузері"), r.truncated
+          ? t("Повний текст звіту також у буфері обміну — вставте його в issue (Ctrl+V), якщо чогось бракує.")
+          : t("Перевірте текст і натисніть «Submit new issue»."), "ok", null, 9000);
       } },
     ],
   });
@@ -1402,7 +1421,8 @@ function showSettings() {
     <div class="field"><label>${esc(t("Папка бібліотеки (куди зберігаються розібрані пісні)"))}</label>
       <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">${esc(t("Змінити…"))}</button></div></div>
     <div class="field"><label>${esc(t("Обчислення"))}</label>
-      <div class="seg" id="set-device">${[["auto", t("Авто")], ["cuda", t("Відеокарта")], ["cpu", t("Процесор")]].map(([v, name]) => `<button data-v="${v}" class="${s.device === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
+      <div class="seg" id="set-device">${DEVICES.map(([v, name, tip]) => `<button data-v="${v}" class="${s.device === v ? "on" : ""}" title="${esc(t(tip))}">${esc(t(name))}</button>`).join("")}</div>
+      <p class="note" id="set-device-note">${esc(t((DEVICES.find((d) => d[0] === s.device) || DEVICES[0])[2]))}</p></div>
     <div class="card" style="padding:14px;margin-bottom:12px">
       <h2 style="font-size:14px">${icon("refresh")} ${esc(t("Оновлення"))}</h2>
       <label class="toggle" style="padding:2px 0 8px"><input type="checkbox" id="set-upd" ${s.check_updates !== false ? "checked" : ""}><span class="sw"></span>
@@ -1436,6 +1456,8 @@ function showSettings() {
   $$("#set-device button", body).forEach((b) => (b.onclick = async () => {
     S.settings = await api("save_settings", { device: b.dataset.v });
     $$("#set-device button", body).forEach((x) => x.classList.toggle("on", x === b));
+    $("#set-device-note", body).textContent = t(DEVICES.find((d) => d[0] === b.dataset.v)[2]);
+    renderSidebar();
   }));
   $("#set-upd", body).onchange = async (e) => { S.settings = await api("save_settings", { check_updates: e.target.checked }); };
   $("#set-upd-check", body).onclick = async () => {

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import threading
 import time
 
 from . import __version__, i18n, logsetup, paths, selfinstall
@@ -13,12 +15,26 @@ from .settings import Settings
 log = logging.getLogger(__name__)
 
 
+def _window_size(webview) -> tuple[int, int]:
+    """Вікно не більше ~90% екрана: на ноутбуці 1360×880 не влазить (особливо з масштабом 125–150%)."""
+    w, h = 1360, 880
+    try:
+        screen = webview.screens[0]
+        w = max(900, min(w, int(screen.width * 0.9)))
+        h = max(600, min(h, int(screen.height * 0.88)))
+    except Exception:  # noqa: BLE001
+        pass
+    return w, h
+
+
 def main() -> None:
     import webview
     from webview.dom import DOMEventHandler
 
     log_path = logsetup.setup()
     log.info("BandSplit %s, лог: %s", __version__, log_path)
+    if os.environ.pop("BANDSPLIT_RELAUNCHED", None):
+        log.info("Перезапущено начисто: оновлення запускала стара версія")
 
     settings = Settings()
     i18n.set_lang(settings.lang)
@@ -31,19 +47,22 @@ def main() -> None:
     if not _single_instance(wait=15 if "--updated" in sys.argv else 0):
         log.info("BandSplit уже запущено — показую наявне вікно")
         return
+    if selfinstall.frozen():
+        threading.Thread(target=selfinstall.cleanup_stale_bundles, name="temp-cleanup", daemon=True).start()
     if not selfinstall.frozen():
         _set_app_id()  # у режимі розробки інакше в панелі задач буде значок python.exe
     server = MediaServer(paths.ui_dir(), lambda: settings.library)
     server.start()
     api = Api(settings, server.base)
 
+    width, height = _window_size(webview)
     window = webview.create_window(
         "BandSplit",
         f"{server.base}/ui/index.html",
         js_api=api,
-        width=1360,
-        height=880,
-        min_size=(1060, 680),
+        width=width,
+        height=height,
+        min_size=(min(980, width), min(620, height)),
         background_color="#0c0e13",
         text_select=False,
     )

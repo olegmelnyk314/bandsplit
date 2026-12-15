@@ -246,7 +246,7 @@ async function lyricsSearch(data, onPick, onAsr) {
 /** Підтвердження розпізнавання слів: мова й чесний розмір завантаження. */
 async function asrDialog(data, onGo) {
   const [en, multi] = await Promise.all([api("asr_status", "en"), api("asr_status", "multi")]).catch(() => [{}, {}]);
-  const size = (st) => (st.download_mb ? t("завантажиться ≈ {mb} МБ, один раз", { mb: st.download_mb }) : t("вже завантажено"));
+  const size = (st) => (st.download_mb ? t("один раз завантажиться модель розпізнавання мови Whisper (≈ {mb} МБ)", { mb: st.download_mb }) : t("вже завантажено"));
   let lang = "en";
   const { root } = modal({
     title: t("Розпізнати слова з вокалу"),

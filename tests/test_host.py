@@ -123,6 +123,46 @@ class RelaunchEnvTests(unittest.TestCase):
         self.assertEqual(env["PYINSTALLER_RESET_ENVIRONMENT"], "1")
         self.assertEqual(env["BANDSPLIT_LIBRARY"], "lib")
 
+    def test_cleanup_stale_bundles(self):
+        import os
+        import time
+
+        from bandsplit import selfinstall
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ours, other, young = root / "_MEI111", root / "_MEI222", root / "_MEI333"
+            for d in (ours, young):
+                for n in ("webview", "pythonnet", "clr_loader"):
+                    (d / n).mkdir(parents=True)
+                (d / "python313.dll").write_bytes(b"x")
+            (other / "webview").mkdir(parents=True)  # чужа збірка — не наша
+            old = time.time() - 3600
+            for d in (ours, other):
+                os.utime(d, (old, old))
+            self.assertEqual(selfinstall.cleanup_stale_bundles(root), 1)
+            self.assertFalse(ours.exists())
+            self.assertTrue(other.exists() and young.exists())
+
+    def test_msvc_dlls_copied_next_to_torch(self):
+        from unittest import mock
+
+        from bandsplit import runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp)
+            lib = env / "Lib" / "site-packages" / "torch" / "lib"
+            lib.mkdir(parents=True)
+            (env / "msvcp140.dll").write_bytes(b"m")
+            (env / "Scripts").mkdir()
+            (env / "Scripts" / "vcruntime140_1.dll").write_bytes(b"v")
+            (lib / "vcruntime140.dll").write_bytes(b"own")  # уже є — не перезаписуємо
+            with mock.patch.object(runtime, "env_dir", return_value=env):
+                self.assertEqual(runtime.provide_msvc_dlls(), 2)
+                self.assertEqual(runtime.provide_msvc_dlls(), 0)
+            self.assertTrue((lib / "msvcp140.dll").is_file() and (lib / "vcruntime140_1.dll").is_file())
+            self.assertEqual((lib / "vcruntime140.dll").read_bytes(), b"own")
+
 
 if __name__ == "__main__":
     unittest.main()

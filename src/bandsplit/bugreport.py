@@ -15,7 +15,7 @@ from . import __version__, paths, selfinstall
 from .i18n import tr
 
 ISSUES_NEW = f"https://github.com/{selfinstall.REPO}/issues/new"
-MAX_URL = 7500  # з довшими URL GitHub і браузери поводяться ненадійно
+MAX_URL = 3500  # довші посилання GitHub відкриває як «Whoops, something went wrong» (ліміт запиту разом із cookie)
 KINDS = {"bug": "bug", "idea": "enhancement"}
 
 
@@ -31,7 +31,7 @@ def sanitize(text: str) -> str:
     return out
 
 
-def log_tail(lines: int = 40) -> str:
+def log_tail(lines: int = 60) -> str:
     path = paths.logs_dir() / "bandsplit.log"
     try:
         data = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -74,12 +74,20 @@ def build(kind: str, title: str, description: str, include_tech: bool, context: 
             log_text = "\n".join(log_text.splitlines()[5:])
         else:
             log_block = ""
+    # повний звіт (з довшим журналом) — для буфера обміну; у посилання йде скорочений
+    complete = body + (f"\n\n<details><summary>{tr('Журнал (останні рядки)')}</summary>\n\n```\n{sanitize(tech)}\n```\n</details>" if tech else "")
     full = body + log_block
-    url = _url(kind, title, full)
+    note = "\n\n> " + tr("Повний текст звіту скопійовано в буфер обміну — вставте його сюди (Ctrl+V), якщо чогось бракує.")
+    truncated = full != complete
+    url = _url(kind, title, full + (note if truncated else ""))
     if len(url) > MAX_URL:  # дуже довгий опис
-        full = full[: max(500, len(full) - (len(url) - MAX_URL))]
-        url = _url(kind, title, full)
-    return {"title": title, "body": full, "url": url}
+        cut = full[: max(300, len(full) - (len(url) - MAX_URL) // 3)]
+        url = _url(kind, title, cut + note)
+        while len(url) > MAX_URL and len(cut) > 300:
+            cut = cut[: int(len(cut) * 0.85)]
+            url = _url(kind, title, cut + note)
+        truncated = True
+    return {"title": title, "body": complete, "url": url, "truncated": truncated}
 
 
 def _url(kind: str, title: str, body: str) -> str:

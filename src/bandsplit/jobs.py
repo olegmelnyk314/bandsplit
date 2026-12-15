@@ -99,9 +99,24 @@ class JobQueue:
             self.jobs = [j for j in self.jobs if j.status in ("queued", "running")]
         self._changed()
 
+    DONE_TTL = 60.0  # готові пісні вже в бібліотеці — з «Обробки» прибираємо через хвилину
+
     def snapshot(self) -> list[dict]:
+        now = time.time()
         with self._lock:
+            self.jobs = [j for j in self.jobs
+                         if not (j.status in ("done", "cancelled") and j.finished and now - j.finished > self.DONE_TTL)]
             return [asdict(j) for j in self.jobs]
+
+    def has_finished(self) -> bool:
+        with self._lock:
+            return any(j.status in ("done", "cancelled") for j in self.jobs)
+
+    def forget_song(self, song_id: str) -> None:
+        """Пісню видалили — її завершене завдання в «Обробці» більше нічого не відкриє."""
+        with self._lock:
+            self.jobs = [j for j in self.jobs if not (j.song_id == song_id and j.status not in ("queued", "running"))]
+        self._changed()
 
     def busy(self) -> bool:
         with self._lock:
