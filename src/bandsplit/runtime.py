@@ -356,21 +356,79 @@ class Installer:
         if n:
             self._send(line=tr("Додано бібліотеки Visual C++ для PyTorch: {n}", n=n))
 
+    # Перший запуск PyTorch на свіжій установці повільний: Python компілює тисячі файлів, а антивірус
+    # перевіряє кожен новий файл (torch_cpu.dll — сотні МБ). На слабкому ноутбуці це буває > 5 хв.
+    VERIFY_TIMEOUT = 1800
+    VERIFY_STAGES = {"torch": (5, N_("Запускаю PyTorch…")), "ffmpeg": (60, N_("Перевіряю ffmpeg…")),
+                     "basic-pitch": (65, N_("Запускаю розпізнавання нот…")), "demucs": (90, N_("Запускаю Demucs…")),
+                     "done": (100, None)}
+
+    def _run_check(self) -> tuple[int, str, str]:
+        """bandsplit_engine check з етапами в UI, «серцебиттям» і скасуванням. → (код, stdout, stderr)."""
+        proc = subprocess.Popen(
+            [str(env_python()), "-m", "bandsplit_engine", "check"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            env=engine_env(), **no_window(),
+        )
+        self._proc = proc
+        out: list[str] = []
+        err: list[str] = []
+        stage = {"name": "start", "at": time.monotonic()}
+
+        def read(stream, sink, stages: bool) -> None:
+            for raw in stream:
+                line = raw.decode("utf-8", "replace").rstrip()
+                if stages and line.startswith("@@stage "):
+                    name = line[8:].strip()
+                    stage.update(name=name, at=time.monotonic())
+                    pct, text = self.VERIFY_STAGES.get(name, (None, None))
+                    log.info("Перевірка: етап %s (%.0f с)", name, time.monotonic() - started)
+                    self._send(pct=pct, line=tr(text) if text else None)
+                    continue
+                sink.append(line)
+
+        started = time.monotonic()
+        readers = [threading.Thread(target=read, args=(proc.stdout, out, False), daemon=True),
+                   threading.Thread(target=read, args=(proc.stderr, err, True), daemon=True)]
+        for t in readers:
+            t.start()
+        last_beat = started
+        try:
+            while proc.poll() is None:
+                time.sleep(0.5)
+                if self._cancel.is_set():
+                    kill_tree(proc)
+                    raise InstallCancelled()
+                now = time.monotonic()
+                if now - started > self.VERIFY_TIMEOUT:
+                    kill_tree(proc)
+                    log.error("Перевірка не завершилась за %d с (етап %s)", self.VERIFY_TIMEOUT, stage["name"])
+                    raise RuntimeError(tr(
+                        "Перевірка триває надто довго (зупинилась на: {stage}). Найчастіше це антивірус, який перевіряє або блокує нові файли. Додайте папку {path} у винятки антивіруса й натисніть «Спробувати ще раз».",
+                        stage=stage["name"], path=str(paths.runtime_dir())))
+                if now - last_beat >= 30:
+                    last_beat = now
+                    m, s = divmod(int(now - started), 60)
+                    self._send(line=tr("Ще перевіряю — {t}. Перший запуск на ноутбуці може тривати кілька хвилин: Windows перевіряє нові файли.",
+                                       t=f"{m}:{s:02d}"))
+        finally:
+            self._proc = None
+        for t in readers:
+            t.join(timeout=5)
+        log.info("Перевірка завершилась за %.0f с", time.monotonic() - started)
+        return proc.returncode, "\n".join(out), "\n".join(err)
+
     def _verify(self) -> None:
         provide_msvc_dlls()
-        proc = subprocess.run(
-            [str(env_python()), "-m", "bandsplit_engine", "check"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            env=engine_env(), timeout=300, **no_window(),
-        )
-        if proc.returncode != 0:
-            out = proc.stdout + proc.stderr
+        code, stdout, stderr = self._run_check()
+        if code != 0:
+            out = stdout + "\n" + stderr
             tail = "\n".join(out.strip().splitlines()[-8:])
             if "Visual C++" in out or "WinError 126" in out:
                 msg = tr("PyTorch не запускається: у Windows бракує бібліотек Microsoft Visual C++. Встановіть їх з офіційного сайту Microsoft ({url}), потім натисніть «Спробувати ще раз».", url=VC_REDIST_URL)
                 raise RuntimeError(msg + "\n\n" + tail)
             raise RuntimeError(tr("Перевірка компонентів не пройшла:") + "\n" + tail)
-        self._check_info = json.loads(proc.stdout.strip().splitlines()[-1])
+        self._check_info = json.loads(stdout.strip().splitlines()[-1])
         if self.gpu.flavor != "cpu" and not self._check_info.get("cuda"):
             self._send(line=tr("Увага: відеокарта недоступна, поділ працюватиме на процесорі (повільніше)."))
 

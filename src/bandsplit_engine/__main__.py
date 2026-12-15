@@ -15,10 +15,16 @@ import traceback
 from .protocol import emit
 
 
+def _stage(name: str) -> None:
+    """Етап перевірки — у stderr, щоб хост показав, що саме зараз вантажиться (і де застрягло)."""
+    print(f"@@stage {name}", file=sys.stderr, flush=True)
+
+
 def _check() -> int:
     import importlib.metadata as md
 
     info: dict = {"python": sys.version.split()[0]}
+    _stage("torch")
     import torch
 
     info["torch"] = torch.__version__
@@ -26,11 +32,15 @@ def _check() -> int:
     info["gpu_name"] = torch.cuda.get_device_name(0) if info["cuda"] else None
     for pkg in ("demucs", "librosa", "basic-pitch", "soundfile", "imageio-ffmpeg"):
         info[pkg] = md.version(pkg)
+    _stage("ffmpeg")
     import imageio_ffmpeg
 
     info["ffmpeg"] = imageio_ffmpeg.get_ffmpeg_exe()
+    _stage("basic-pitch")
     import basic_pitch.inference  # noqa: F401 — перевіряємо, що модель нот імпортується
+    _stage("demucs")
     import demucs.pretrained  # noqa: F401
+    _stage("done")
 
     print(json.dumps(info))
     return 0
