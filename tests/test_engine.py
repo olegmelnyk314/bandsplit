@@ -245,11 +245,9 @@ class MixRangeTests(unittest.TestCase):
 
         sr = 1000
         x = np.ones((2, sr * 10), dtype=np.float32)
-        y = apply_edit(x, sr, {"cuts": [[2, 3], [5, 7]], "fade_in": 1, "fade_out": 0.5}, None, None)
+        y = apply_edit(x, sr, {"cuts": [[2, 3], [5, 7]]}, None, None)
         self.assertEqual(y.shape[1], sr * 7)  # 10 с − 1 − 2
-        self.assertEqual(float(y[0, 0]), 0.0)
         self.assertAlmostEqual(float(y[0, sr * 4 + 500]), 1.0)
-        self.assertLess(float(y[0, -1]), 0.01)
         # фрагмент 4–9 с з вирізаним 5–7 → 3 с
         z = apply_edit(x, sr, {"cuts": [[5, 7]]}, 4, 9)
         self.assertEqual(z.shape[1], sr * 3)

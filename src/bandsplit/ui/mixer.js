@@ -14,7 +14,7 @@ class StemPlayer {
     this.masterVol = 1;
     this.compare = false; // A/B: чути лише оригінал
     this.loop = { on: false, a: 0, b: 0 };
-    this.edit = { cuts: [], fadeIn: 0, fadeOut: 0 }; // міні-редактор: вирізане пропускається, краї — плавно
+    this.edit = { cuts: [] }; // міні-редактор: вирізане пропускається
     this.playing = false;
     this.listeners = new Set();
     this.beforePlay = null; // async () => {} — відлік метронома перед стартом
@@ -81,16 +81,12 @@ class StemPlayer {
       if (l.gain) { l.el.volume = 1; l.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01); }
       else l.el.volume = Math.max(0, Math.min(1, v * this.masterVol));
     }
-    if (this.out) this.out.gain.setTargetAtTime(this.masterVol * this._fadeGain(this.time()), this.ctx.currentTime, 0.01);
+    if (this.out) this.out.gain.setTargetAtTime(this.masterVol, this.ctx.currentTime, 0.01);
   }
 
-  /** Правки міні-редактора: {cuts: [[a, b]...], fade_in, fade_out} у секундах пісні. */
+  /** Правки міні-редактора: {cuts: [[a, b]...]} у секундах пісні. */
   setEdit(e) {
-    this.edit = {
-      cuts: (e?.cuts || []).map((c) => [+c[0], +c[1]]).sort((x, y) => x[0] - y[0]),
-      fadeIn: Math.max(0, +e?.fade_in || 0), fadeOut: Math.max(0, +e?.fade_out || 0),
-    };
-    this.applyVolumes();
+    this.edit = { cuts: (e?.cuts || []).map((c) => [+c[0], +c[1]]).sort((x, y) => x[0] - y[0]) };
     this._emit();
   }
 
@@ -103,17 +99,6 @@ class StemPlayer {
   }
 
   cutAt(t) { return this.edit.cuts.find(([a, b]) => t >= a && t < b - 0.005); }
-
-  _fadeGain(t) {
-    const { fadeIn, fadeOut } = this.edit;
-    if (!fadeIn && !fadeOut) return 1;
-    const [s, e] = this.keepBounds();
-    let g = 1;
-    if (fadeIn > 0 && t < s + fadeIn) g = Math.min(g, Math.max(0, (t - s) / fadeIn));
-    if (fadeOut > 0 && t > e - fadeOut) g = Math.min(g, Math.max(0, (e - t) / fadeOut));
-    return Math.sin((g * Math.PI) / 2) ** 2;
-  }
-
   /** Зміна тону в півтонах (−12…+12). 0 — обробку повністю вимикаємо (жодних артефактів і затримки). */
   setPitch(semi) {
     this.semitones = Math.max(-12, Math.min(12, Math.round(semi || 0)));
@@ -186,7 +171,6 @@ class StemPlayer {
   _tick() {
     const t = this.time();
     const cut = this.playing && this.edit.cuts.length ? this.cutAt(t) : null;
-    if (this.edit.fadeIn || this.edit.fadeOut) this.out?.gain.setTargetAtTime(this.masterVol * this._fadeGain(t), this.ctx.currentTime, 0.015);
     if (cut) {
       // вирізаний шматок — перестрибуємо; вирізано до кінця — стоп на початку того, що лишилось
       if (cut[1] >= this.duration - 0.05 && !this.loop.on) { this.pause(); this.seek(this.keepBounds()[0]); return; }

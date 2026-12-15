@@ -112,10 +112,20 @@ class LibraryLimitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             s = Settings(Path(tmp) / "settings.json")
             self.assertEqual(s.data["library_limit_gb"], 5)
-            s.update({"ui_scale": 1.15, "library_limit_gb": 20})
-            self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
-            s.update({"ui_scale": 7, "library_limit_gb": -1})
-            self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
+            self.assertEqual(s.data["scale"], "auto")
+            s.update({"scale": 1.15, "library_limit_gb": 20})
+            self.assertEqual((s.data["scale"], s.data["library_limit_gb"]), (1.15, 20))
+            s.update({"scale": 7, "library_limit_gb": -1})
+            self.assertEqual((s.data["scale"], s.data["library_limit_gb"]), (1.15, 20))
+            s.update({"scale": "auto"})
+            self.assertEqual(s.data["scale"], "auto")
+
+    def test_old_ui_scale_migrates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for old, new in ((0.9, 0.9), (1.0, "auto"), (1.15, 1.15), (None, "auto")):
+                p = Path(tmp) / "settings.json"
+                p.write_text(json.dumps({"ui_scale": old} if old else {}), encoding="utf-8")
+                self.assertEqual(Settings(p).data["scale"], new)
 
 
 class SplitPlanTests(unittest.TestCase):
@@ -140,8 +150,7 @@ class SplitPlanTests(unittest.TestCase):
 
     def test_edit_cleaned(self):
         e = library.clean_edit({"cuts": [[5, 7], [1, 2], [6, 8], [3, 3.01], "x"], "fade_in": 99, "snap": False})
-        self.assertEqual(e["cuts"], [[1, 2], [5, 8]])
-        self.assertEqual((e["fade_in"], e["fade_out"], e["snap"]), (30, 0, False))
+        self.assertEqual(e, {"cuts": [[1, 2], [5, 8]], "snap": False})
         prefs = library.clean_prefs({})
         self.assertIsNone(prefs["meter"])  # не обирали — визначає програма
         self.assertIsNone(prefs["downbeat"])

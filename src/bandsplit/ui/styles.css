@@ -1,4 +1,5 @@
 :root {
+  --z: 1; /* поточний масштаб: vh/vw усередині zoom множаться на нього — ділимо назад */
   /* «студійний пульт»: теплий графіт, бурштин індикаторів, кремові написи */
   --bg: #100f0e;
   --bg-2: #161513;
@@ -40,7 +41,7 @@ button, input, select { font: inherit; color: inherit; }
 
 svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-#app { display: grid; grid-template-columns: 292px 1fr; height: 100vh; }
+#app { display: grid; grid-template-columns: 292px 1fr; height: calc(100vh / var(--z)); }
 .main-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .main-col > main { flex: 1; min-height: 0; }
 
@@ -64,7 +65,7 @@ svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-widt
 
 .list { overflow-y: auto; min-height: 0; margin: 0 -4px; padding: 0 4px; }
 #library { flex: 1; }
-#queue { max-height: 34vh; flex: none; }
+#queue { max-height: calc(34vh / var(--z)); flex: none; }
 .item {
   display: block; width: 100%; text-align: left; background: transparent; border: 1px solid transparent;
   border-radius: 11px; padding: 9px 10px; cursor: pointer; margin-bottom: 3px; position: relative;
@@ -192,7 +193,7 @@ h2 { font: 650 17px/1.2 var(--font-display); margin: 0 0 12px; }
 
 /* ---------------------------------------------------------------- song */
 .song-head { padding: 26px 32px 16px; display: flex; gap: 20px; align-items: flex-end; justify-content: space-between; border-bottom: 1px solid var(--line); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 7%, transparent), transparent); }
-.song-head h1 { font-size: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 56vw; }
+.song-head h1 { font-size: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: calc(56vw / var(--z)); }
 .meta { display: flex; flex-wrap: wrap; gap: 8px; }
 .meta span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid var(--line); color: #c9cedb; font-size: 12.5px; font-weight: 600; }
 .meta span svg { width: 14px; height: 14px; color: var(--muted); }
@@ -264,8 +265,8 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px;
 .menu .sub { color: var(--faint); font-size: 11px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; padding: 8px 10px 4px; }
 
 .modal-back { position: fixed; inset: 0; background: rgba(5, 6, 9, .66); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; animation: fade .15s; }
-.modal { background: var(--panel); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--shadow); width: min(640px, 92vw); max-height: 86vh; display: flex; flex-direction: column; animation: pop .18s ease-out; }
-.modal.wide { width: min(1100px, 94vw); }
+.modal { background: var(--panel); border: 1px solid var(--line-2); border-radius: 18px; box-shadow: var(--shadow); width: min(640px, calc(92vw / var(--z))); max-height: calc(86vh / var(--z)); display: flex; flex-direction: column; animation: pop .18s ease-out; }
+.modal.wide { width: min(1100px, calc(94vw / var(--z))); }
 .modal header { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px 10px; }
 .modal header h2 { margin: 0; }
 .modal .body { padding: 6px 22px 18px; overflow: auto; }
@@ -315,8 +316,8 @@ input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px;
 .banner .link, button.link { background: none; border: 0; padding: 0; color: #cdb8ff; text-decoration: underline; cursor: pointer; font: inherit; }
 .mini-progress { width: 160px; height: 6px; border-radius: 4px; background: rgba(255,255,255,.08); overflow: hidden; }
 .mini-progress b { display: block; height: 100%; background: var(--grad); transition: width .25s; }
-.notes { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; max-height: 60vh; overflow: auto; }
-.restarting { height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
+.notes { white-space: pre-wrap; font-size: 13.5px; line-height: 1.55; max-height: calc(60vh / var(--z)); overflow: auto; }
+.restarting { height: calc(100vh / var(--z)); display: grid; place-content: center; justify-items: center; gap: 12px; color: var(--muted); }
 .restarting svg { width: 34px; height: 34px; animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -538,7 +539,7 @@ h2 .badge.beta { font-size: 10px; }
 .tour { position: fixed; inset: 0; z-index: 900; }
 .tour-catch { position: absolute; inset: 0; }
 .tour-spot { position: absolute; border-radius: 12px; box-shadow: 0 0 0 9999px rgba(6, 7, 11, .72); outline: 2px solid var(--accent); transition: all .25s ease; pointer-events: none; }
-.tour-card { position: absolute; width: 340px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px 16px 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); transition: top .25s ease, left .25s ease; }
+.tour-card { position: absolute; width: 340px; max-width: calc(calc(100vw / var(--z)) - 24px); background: var(--panel); border: 1px solid var(--line-2); border-radius: 14px; padding: 14px 16px 12px; box-shadow: 0 18px 50px rgba(0, 0, 0, .5); transition: top .25s ease, left .25s ease; }
 .tour-card.star { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-2)); }
 .tour-card h3 { margin: 4px 0 6px; font-size: 16px; }
 .tour-card p { margin: 0 0 12px; color: var(--muted); line-height: 1.45; }
@@ -572,11 +573,6 @@ h2 .badge.beta { font-size: 10px; }
 .eb-info { color: var(--faint); font-size: 12px; margin-left: 4px; flex: 1; min-width: 120px; }
 .edit-layer { position: absolute; inset: 0; pointer-events: none; }
 .cut-region { position: absolute; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, rgba(10, 11, 16, .78) 0 6px, rgba(255, 92, 92, .22) 6px 12px); border-left: 1px solid rgba(255, 92, 92, .7); border-right: 1px solid rgba(255, 92, 92, .7); }
-.fade-region { position: absolute; top: 0; bottom: 0; }
-.fade-region.in { background: linear-gradient(90deg, rgba(10, 11, 16, .7), transparent); }
-.fade-region.out { background: linear-gradient(270deg, rgba(10, 11, 16, .7), transparent); }
-.fade-menu .row { display: flex; align-items: center; gap: 10px; padding: 4px 10px; }
-.fade-menu .row label { min-width: 84px; color: var(--muted); font-size: 12.5px; }
 
 /* ================================================================ власний стиль: «студійний пульт» */
 /* зерно, як на старому фото або плівці: прибирає «пластикову» гладкість */

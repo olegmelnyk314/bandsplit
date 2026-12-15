@@ -40,7 +40,7 @@ def clean_prefs(raw) -> dict:
 
 
 def clean_edit(raw) -> dict:
-    """Правки міні-редактора (файли не змінюються): вирізані шматки, плавний вхід / вихід, прив'язка до долей."""
+    """Правки міні-редактора (файли не змінюються): вирізані шматки й прив'язка до долей."""
     raw = raw if isinstance(raw, dict) else {}
     cuts = []
     for c in (raw.get("cuts") if isinstance(raw.get("cuts"), list) else [])[:200]:
@@ -54,12 +54,7 @@ def clean_edit(raw) -> dict:
             merged[-1][1] = max(merged[-1][1], b)
         else:
             merged.append([a, b])
-    def fade(v) -> float:
-        x = _num(v)
-        return round(min(30.0, max(0.0, x)), 2) if x is not None else 0.0
-
-    return {"cuts": merged, "fade_in": fade(raw.get("fade_in")), "fade_out": fade(raw.get("fade_out")),
-            "snap": raw.get("snap") is not False}
+    return {"cuts": merged, "snap": raw.get("snap") is not False}
 
 
 def clean_chords(raw) -> list[list]:

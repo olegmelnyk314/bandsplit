@@ -59,7 +59,7 @@ def _mix_opts(opts) -> dict:
     out = {"start": num("start", 0, 86400), "end": num("end", 0, 86400),
            "rate": num("rate", 0.4, 1.5) or 1.0, "semitones": int(num("semitones", -12, 12) or 0)}
     edit = library.clean_edit(o.get("edit"))
-    if edit["cuts"] or edit["fade_in"] or edit["fade_out"]:
+    if edit["cuts"]:
         out["edit"] = edit
     if out["start"] is not None and out["end"] is not None and out["end"] - out["start"] < 0.2:
         raise ValueError(tr("Фрагмент закороткий — виберіть хоча б пів секунди."))

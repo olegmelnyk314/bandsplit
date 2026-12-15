@@ -44,13 +44,14 @@ DEFAULTS = {
     "language": "auto",  # auto | uk | ru | en
     "check_updates": True,
     "skipped_version": "",
-    "ui_scale": 1.0,  # масштаб інтерфейсу: 0.9 | 1.0 | 1.15
+    "scale": "auto",  # масштаб інтерфейсу: "auto" (за розміром вікна) або одне з SCALES
     "library_limit_gb": 5,  # 0 — без ліміту; понад ліміт найдавніше відкриті пісні йдуть у Кошик
     "tour": {"home": False, "song": False},  # чи вже показано знайомство
     # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
     "metronome": {"on": False, "vol": 0.8, "sound": "click", "accent": True, "subdiv": 1, "countIn": 0},
 }
 METRO_SOUNDS = ("click", "wood", "beep", "cowbell")
+SCALES = (0.8, 0.9, 1.0, 1.15, 1.3)
 LANGUAGES = ("auto", "uk", "ru", "en")
 
 
@@ -63,6 +64,9 @@ class Settings:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
             if "split" not in stored:  # налаштування зі старої версії: режим був однією моделлю
                 stored["split"], stored["quality"] = _split_from_model(stored.get("model", ""))
+            if "scale" not in stored:  # до 0.5.2 був ui_scale; «звичайний» 1.0 стає «авто»
+                old = stored.get("ui_scale")
+                stored["scale"] = old if old in (0.9, 1.15) else "auto"
             self._merge(stored)
         except FileNotFoundError:
             pass
@@ -113,8 +117,8 @@ class Settings:
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):
                 self.data[key] = value[:40]
-            elif key == "ui_scale" and value in (0.9, 1.0, 1.15):
-                self.data[key] = float(value)
+            elif key == "scale" and (value == "auto" or value in SCALES):
+                self.data[key] = value if value == "auto" else float(value)
             elif key == "library_limit_gb" and value in (0, 2, 5, 10, 20, 50):
                 self.data[key] = int(value)
 

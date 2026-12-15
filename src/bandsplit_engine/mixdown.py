@@ -25,7 +25,7 @@ def run_mix(job: dict) -> None:
         total = data * gain if total is None else _add(total, data * gain)
         emit("progress", stage="mix", pct=round((i + 1) / (len(items) + 1) * 100, 1))
     edit = job.get("edit") or {}
-    if edit.get("cuts") or edit.get("fade_in") or edit.get("fade_out"):
+    if edit.get("cuts"):
         total = apply_edit(total, sr, edit, job.get("start"), job.get("end"))
     else:
         total = cut(total, sr, job.get("start"), job.get("end"))
@@ -70,7 +70,7 @@ def cut(data: np.ndarray, sr: int, start: float | None, end: float | None) -> np
 
 def apply_edit(data: np.ndarray, sr: int, edit: dict, start: float | None, end: float | None) -> np.ndarray:
     """Правки міні-редактора: з фрагмента [start, end) прибираємо вирізані шматки (стики — з короткими
-    згасаннями, без клацань), потім плавний вхід і вихід на краях результату."""
+    згасаннями, без клацань)."""
     dur = data.shape[1] / sr
     a0 = max(0.0, start or 0.0)
     b0 = min(dur, end if end is not None else dur)
@@ -86,17 +86,7 @@ def apply_edit(data: np.ndarray, sr: int, edit: dict, start: float | None, end: 
     keep = [(a, b) for a, b in keep if b - a >= 0.02]
     if not keep:
         raise RuntimeError(tr("Після вирізання нічого не лишилось — змініть правки."))
-    out = np.concatenate([cut(data, sr, a, b) for a, b in keep], axis=1)
-    n = out.shape[1]
-    for key, at_start in (("fade_in", True), ("fade_out", False)):
-        k = min(n, int(round(float(edit.get(key) or 0) * sr)))
-        if k > 1:
-            ramp = np.sin(np.linspace(0.0, np.pi / 2, k, dtype=np.float32)) ** 2  # м'якше за лінійне
-            if at_start:
-                out[:, :k] *= ramp
-            else:
-                out[:, -k:] *= ramp[::-1]
-    return out
+    return np.concatenate([cut(data, sr, a, b) for a, b in keep], axis=1)
 
 
 def _add(a: np.ndarray, b: np.ndarray) -> np.ndarray:

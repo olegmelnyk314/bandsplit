@@ -722,7 +722,6 @@ function renderSong() {
       <button class="ebtn" id="ed-snap" title="${esc(t("Прив'язка виділення до долей пісні. Вимкніть, щоб виділяти вільно."))}">${icon("magnet")}${esc(t("До долей"))}</button>
       <button class="ebtn" id="ed-cut" title="${esc(t("Вирізати виділене (Delete)"))}">${icon("scissors")}${esc(t("Вирізати"))}</button>
       <button class="ebtn" id="ed-crop" title="${esc(t("Залишити лише виділене, решту прибрати"))}">${icon("crop")}${esc(t("Лише виділене"))}</button>
-      <button class="ebtn" id="ed-fade" title="${esc(t("Плавний вхід і вихід"))}">${icon("fade")}${esc(t("Згасання"))}</button>
       <button class="ebtn sq" id="ed-undo" title="${esc(t("Скасувати правку (Ctrl+Z)"))}">${icon("undo")}</button>
       <span class="eb-info" id="ed-info"></span>
       <button class="ebtn ghost" id="ed-reset" hidden>${esc(t("Скинути правки"))}</button>
@@ -840,23 +839,20 @@ function bindSong(player, data, lanes) {
   const laneEls = $$("#lanes .lane");
   const overlay = $("#overlay");
   // ---- міні-редактор: правки не змінюють файли — діють при відтворенні й експорті ----
-  const edit = (S.songEdit = { cuts: [], fade_in: 0, fade_out: 0, snap: true, ...(p.prefs?.edit || {}) });
+  const edit = (S.songEdit = { cuts: [], snap: true, ...(p.prefs?.edit || {}) });
   const editHist = [];
   const editLayer = document.createElement("div");
   editLayer.className = "edit-layer";
   overlay.prepend(editLayer);
   let editSig = "";
   function drawEdits(fx, w) {
-    const sig = JSON.stringify([edit.cuts, edit.fade_in, edit.fade_out, view.a, view.b, w]);
+    const sig = JSON.stringify([edit.cuts, view.a, view.b, w]);
     if (sig === editSig) return;
     editSig = sig;
-    const [s, e] = player.keepBounds();
     const parts = edit.cuts.filter(([a, b]) => b > view.a && a < view.b).map(([a, b]) => {
       const x0 = Math.max(0, fx(a)), x1 = Math.min(w, fx(b));
       return `<div class="cut-region" style="left:${x0}px;width:${Math.max(2, x1 - x0)}px"></div>`;
     });
-    if (edit.fade_in > 0) parts.push(`<div class="fade-region in" style="left:${fx(s)}px;width:${fx(s + edit.fade_in) - fx(s)}px"></div>`);
-    if (edit.fade_out > 0) parts.push(`<div class="fade-region out" style="left:${fx(e - edit.fade_out)}px;width:${fx(e) - fx(e - edit.fade_out)}px"></div>`);
     editLayer.innerHTML = parts.join("");
   }
   const playhead = $("#playhead");
@@ -981,16 +977,15 @@ function bindSong(player, data, lanes) {
     $("#ed-cut").disabled = !has;
     $("#ed-crop").disabled = !has;
     $("#ed-undo").disabled = !editHist.length;
-    $("#ed-fade").classList.toggle("on", edit.fade_in > 0 || edit.fade_out > 0);
     const removed = edit.cuts.reduce((acc, [a, b]) => acc + (b - a), 0);
-    const any = edit.cuts.length || edit.fade_in || edit.fade_out;
+    const any = edit.cuts.length;
     $("#ed-info").textContent = any ? t("Вирізано {n} · лишилось {len}", { n: fmtTime(removed, false), len: fmtTime(p.duration - removed, false) }) : t("Виділіть фрагмент на хвилях");
     $("#ed-reset").hidden = !any;
   };
   const saveEdit = (push = true) => {
-    if (push) editHist.push(JSON.stringify(prefs.edit || { cuts: [], fade_in: 0, fade_out: 0, snap: edit.snap }));
+    if (push) editHist.push(JSON.stringify(prefs.edit || { cuts: [], snap: edit.snap }));
     if (editHist.length > 50) editHist.shift();
-    prefs.edit = { cuts: edit.cuts, fade_in: edit.fade_in, fade_out: edit.fade_out, snap: edit.snap };
+    prefs.edit = { cuts: edit.cuts, snap: edit.snap };
     savePrefs();
     player.setEdit(edit);
     editUi();
@@ -1030,7 +1025,7 @@ function bindSong(player, data, lanes) {
   const undoEdit = () => {
     const prev = editHist.pop();
     if (!prev) return;
-    Object.assign(edit, { cuts: [], fade_in: 0, fade_out: 0 }, JSON.parse(prev));
+    Object.assign(edit, { cuts: [] }, JSON.parse(prev));
     saveEdit(false);
   };
   $("#ed-snap").onclick = () => { edit.snap = !edit.snap; saveEdit(false); };
@@ -1038,28 +1033,11 @@ function bindSong(player, data, lanes) {
   $("#ed-crop").onclick = cropSel;
   $("#ed-undo").onclick = undoEdit;
   $("#ed-reset").onclick = async () => {
-    if (!(await confirmBox(t("Скинути правки?"), t("Вирізані шматки повернуться, згасання приберуться."), t("Скинути")))) return;
+    if (!(await confirmBox(t("Скинути правки?"), t("Усі вирізані шматки повернуться."), t("Скинути")))) return;
     editHist.push(JSON.stringify(prefs.edit || edit));
-    Object.assign(edit, { cuts: [], fade_in: 0, fade_out: 0 });
+    Object.assign(edit, { cuts: [] });
     saveEdit(false);
   };
-  $("#ed-fade").onclick = () => openMenu($("#ed-fade"), (menu) => {
-    menu.classList.add("fade-menu");
-    const row = (key, label, opts) => `<div class="row"><label>${esc(label)}</label><div class="seg" data-k="${key}">${opts.map((v) =>
-      `<button data-v="${v}" class="${+edit[key] === v ? "on" : ""}">${v ? `${String(v).replace(".", ",")} ${esc(t("с"))}` : esc(t("немає"))}</button>`).join("")}</div></div>`;
-    menu.innerHTML = `<div class="sub">${esc(t("Плавний вхід і вихід"))}</div>
-      ${row("fade_in", t("На початку"), [0, 0.5, 1, 2, 4])}
-      ${row("fade_out", t("У кінці"), [0, 1, 2, 4, 8])}
-      <p class="note" style="padding:0 10px 6px;margin:0">${esc(t("Діє на те, що лишилось після вирізання, — і при відтворенні, і в експорті."))}</p>`;
-    $$(".seg button", menu).forEach((b) => (b.onclick = (ev) => {
-      ev.stopPropagation();
-      const k = b.parentElement.dataset.k;
-      editHist.push(JSON.stringify(prefs.edit || edit));
-      edit[k] = +b.dataset.v;
-      $$(".seg button", b.parentElement).forEach((x) => x.classList.toggle("on", x === b));
-      saveEdit(false);
-    }));
-  });
   player.setEdit(edit);
   player.on(() => { const has = player.loop.b > player.loop.a; if ($("#ed-cut").disabled === has) editUi(); });
   editUi();
@@ -1444,7 +1422,7 @@ function exportMenu(player, data, lanes) {
   const changed = Math.abs(player.rate - 1) > 1e-3 || player.semitones !== 0;
   let withFx = changed;
   const ed = S.songEdit || {};
-  const hasEdit = !!(ed.cuts?.length || ed.fade_in || ed.fade_out);
+  const hasEdit = !!ed.cuts?.length;
   let withEdit = hasEdit;
   const parseT = (s) => {
     const m = String(s).trim().replace(",", ".").match(/^(?:(\d+):)?(\d+(?:\.\d+)?)$/);
@@ -1464,7 +1442,7 @@ function exportMenu(player, data, lanes) {
           <label>${esc(t("до"))} <input id="ex-to" class="ex-time" value="${fmtTime(lp.on ? lp.b : Math.min(p.duration, player.time() + 15))}"></label>
           <span class="muted">${esc(t("хв:сек"))}</span></div>
         ${changed ? `<label class="chk ex-fx"><input type="checkbox" id="ex-fx" checked> ${esc(t("Як зараз: {fx}", { fx: fxText }))}</label>` : ""}
-        ${hasEdit ? `<label class="chk ex-fx"><input type="checkbox" id="ex-edit" checked> ${esc(t("З моїми правками (вирізане, згасання)"))}</label>` : ""}
+        ${hasEdit ? `<label class="chk ex-fx"><input type="checkbox" id="ex-edit" checked> ${esc(t("З моїми правками (без вирізаного)"))}</label>` : ""}
       </div><hr>
       <div class="sub">${esc(t("Формат"))}</div>
       <div style="padding:2px 8px 8px"><div class="seg">${["mp3", "wav", "flac"].map((f) => `<button data-fmt="${f}" class="${f === fmt ? "on" : ""}">${f.toUpperCase()}</button>`).join("")}</div></div><hr>` +
@@ -1487,7 +1465,7 @@ function exportMenu(player, data, lanes) {
     $$(".mi", menu).forEach((b) => (b.onclick = async () => {
       const it = items[+b.dataset.i];
       const opts = { rate: withFx ? player.rate : 1, semitones: withFx ? player.semitones : 0 };
-      if (withEdit) opts.edit = { cuts: ed.cuts, fade_in: ed.fade_in, fade_out: ed.fade_out };
+      if (withEdit) opts.edit = { cuts: ed.cuts };
       if (range === "loop") Object.assign(opts, { start: lp.a, end: lp.b });
       if (range === "custom") {
         const a = parseT($("#ex-from", menu).value), z = parseT($("#ex-to", menu).value);
@@ -1525,8 +1503,9 @@ function floatMenu(x, y, build) {
   S.menu = menu;
   menu.addEventListener("mousedown", (e) => e.stopPropagation());
   const r = menu.getBoundingClientRect();
-  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + "px";
-  menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + "px";
+  const z = uiZoom();
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) / z + "px";
+  menu.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) / z + "px";
 }
 
 function songMenu(id, x, y) {
@@ -1599,8 +1578,8 @@ function openMenu(anchor, build) {
   const r = menu.getBoundingClientRect();
   const box = (anchor.closest("main") || document.body).getBoundingClientRect();
   const lo = Math.max(8, box.left + 8), hi = Math.min(innerWidth, box.right) - 8;
-  if (r.left < lo) menu.style.transform = `translateX(${lo - r.left}px)`;
-  else if (r.right > hi) menu.style.transform = `translateX(${hi - r.right}px)`;
+  if (r.left < lo) menu.style.transform = `translateX(${(lo - r.left) / uiZoom()}px)`;
+  else if (r.right > hi) menu.style.transform = `translateX(${(hi - r.right) / uiZoom()}px)`;
   menu.addEventListener("mousedown", (e) => e.stopPropagation());
 }
 function closeMenu() { S.menu?.remove(); S.menu = null; }
@@ -1687,12 +1666,52 @@ function fmtSize(bytes) {
   return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} ${t("ГБ")}` : `${Math.round(bytes / 1024 ** 2)} ${t("МБ")}`;
 }
 
-/** Масштаб усього інтерфейсу (налаштування). */
+/** Масштаб усього інтерфейсу: «авто» — за розміром вікна, або обраний у налаштуваннях. */
+const SCALES = [0.8, 0.9, 1, 1.15, 1.3];
+function autoScale() {
+  // 1360×800 — розмір, під який зроблено макет; менше вікно — дрібніше, більше — трохи крупніше
+  const z = Math.min(innerWidth / 1360, innerHeight / 800);
+  return Math.min(1.15, Math.max(0.8, Math.round(z * 20) / 20));
+}
+function curScale() {
+  const s = S.settings?.scale;
+  return s === "auto" || s == null ? autoScale() : +s;
+}
+function uiZoom() { return S.zoom || 1; }
 function applyScale() {
-  const z = S.settings?.ui_scale || 1;
+  const z = curScale();
+  if (z === S.zoom) return;
+  S.zoom = z;
   document.documentElement.style.zoom = z === 1 ? "" : String(z);
+  document.documentElement.style.setProperty("--z", String(z));
   window.dispatchEvent(new Event("resize")); // перемалювати хвилі під новий розмір
 }
+let scaleTimer = 0;
+window.addEventListener("resize", (e) => {
+  if (!e.isTrusted || S.settings?.scale !== "auto") return;
+  clearTimeout(scaleTimer);
+  scaleTimer = setTimeout(applyScale, 150);
+});
+async function setScale(v, announce = true) {
+  S.settings = await api("save_settings", { scale: v });
+  applyScale();
+  $$("#set-scale button").forEach((x) => x.classList.toggle("on", x.dataset.v === String(v)));
+  if (announce) toast(t("Масштаб {n}%", { n: Math.round(curScale() * 100) }), v === "auto" ? t("Авто — за розміром вікна") : t("Ctrl+0 — автоматично"), "", null, 2000);
+}
+// Ctrl + / Ctrl − / Ctrl 0 — працює завжди, навіть якщо щось не влазить на екран
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const up = e.key === "=" || e.key === "+" || e.code === "NumpadAdd";
+  const down = e.key === "-" || e.code === "NumpadSubtract";
+  const reset = e.key === "0" || e.code === "Numpad0";
+  if (!up && !down && !reset) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (reset) return void setScale("auto");
+  const z = curScale();
+  const next = up ? SCALES.find((v) => v > z + 0.001) : [...SCALES].reverse().find((v) => v < z - 0.001);
+  if (next) setScale(next);
+}, true);
 
 function showSettings() {
   const s = S.settings;
@@ -1705,7 +1724,9 @@ function showSettings() {
     <div class="field"><label>${esc(t("Папка бібліотеки (куди зберігаються розібрані пісні)"))}</label>
       <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">${esc(t("Змінити…"))}</button></div></div>
     <div class="field"><label>${esc(t("Масштаб інтерфейсу"))}</label>
-      <div class="seg" id="set-scale">${[[0.9, t("Дрібніше")], [1, t("Звичайний")], [1.15, t("Більше")]].map(([v, name]) => `<button data-v="${v}" class="${(s.ui_scale || 1) === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
+      <div class="seg" id="set-scale">${[["auto", t("Авто ({n}%)", { n: Math.round(autoScale() * 100) })], ...SCALES.map((v) => [v, `${Math.round(v * 100)}%`])].map(([v, name]) =>
+        `<button data-v="${v}" class="${String(s.scale ?? "auto") === String(v) ? "on" : ""}">${esc(name)}</button>`).join("")}</div>
+      <p class="note" style="margin:6px 0 0">${esc(t("Авто підбирає масштаб під розмір вікна. Клавіші: Ctrl + і Ctrl − — більше / менше, Ctrl 0 — авто."))}</p></div>
     <div class="field"><label>${esc(t("Місце під бібліотеку"))} <span class="muted" id="set-usage"></span></label>
       <div class="seg" id="set-limit">${[0, 2, 5, 10, 20, 50].map((v) => `<button data-v="${v}" class="${(s.library_limit_gb ?? 5) === v ? "on" : ""}">${esc(v ? `${v} ${t("ГБ")}` : t("Без ліміту"))}</button>`).join("")}</div>
       <p class="note">${esc(t("Коли бібліотека перевищує ліміт, пісні, які найдовше не відкривали, після обробки нової переміщуються в Кошик Windows (звідти можна відновити)."))}</p></div>
@@ -1744,9 +1765,7 @@ function showSettings() {
     if (dir) { S.settings = await api("save_settings", { library_dir: dir }); $("#set-lib", body).value = S.settings.library_resolved; await reloadLibrary(); }
   };
   $$("#set-scale button", body).forEach((b) => (b.onclick = async () => {
-    S.settings = await api("save_settings", { ui_scale: +b.dataset.v });
-    applyScale();
-    $$("#set-scale button", body).forEach((x) => x.classList.toggle("on", x === b));
+    await setScale(b.dataset.v === "auto" ? "auto" : +b.dataset.v, false);
   }));
   $$("#set-limit button", body).forEach((b) => (b.onclick = async () => {
     S.settings = await api("save_settings", { library_limit_gb: +b.dataset.v });
