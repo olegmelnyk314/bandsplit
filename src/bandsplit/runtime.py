@@ -367,27 +367,10 @@ class Installer:
     def _make_env(self) -> None:
         if env_python().is_file():
             return
-        # стандартний venv самого Python: Scripts\python.exe — копія підписаного лаунчера python.org
-        shutil.rmtree(env_dir(), ignore_errors=True)
-        try:
-            proc = subprocess.run(
-                [str(base_python()), "-m", "venv", str(env_dir())],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
-                env=_uv_env(), timeout=600, **no_window(),
-            )
-        except OSError as exc:  # 4551 / 1260 — запуск заблокувала політика Windows (Smart App Control тощо)
-            log.error("venv: %s", exc)
-            if getattr(exc, "winerror", None) in (4551, 1260, 225):
-                raise RuntimeError(tr(SAC_ERROR)) from exc
-            raise
-        out = (proc.stdout + proc.stderr).strip()
-        for line in out.splitlines()[-5:]:
-            self._send(line=line)
-        if proc.returncode != 0 or not env_python().is_file():
-            log.error("venv: %s", out[-2000:])
-            if any(k in out.lower() for k in SAC_MARKERS) or proc.returncode in (0xC0E90002, -1058471934):
-                raise RuntimeError(tr(SAC_ERROR))
-            raise RuntimeError(tr("Помилка встановлення:") + "\n" + "\n".join(out.splitlines()[-6:]))
+        # з Python від python.org: Scripts\python.exe у середовищі — його підписаний лаунчер
+        # лише цей Python і нічого не завантажувати: збірка uv без підпису, її блокує Smart App Control
+        self._uv(["venv", str(env_dir()), "--python", str(base_python()), "--seed"],
+                 UV_PYTHON_PREFERENCE="only-system", UV_PYTHON_DOWNLOADS="never")
 
     def _install_torch(self) -> None:
         index = TORCH_INDEX.format(flavor=self.gpu.flavor)
@@ -520,12 +503,12 @@ class Installer:
             raise RuntimeError(tr("Не вдалося завантажити модель — перевірте інтернет.") + "\n" + "\n".join(out.splitlines()[-4:]))
 
     # -- допоміжне --
-    def _uv(self, args: list[str]) -> None:
+    def _uv(self, args: list[str], **env_extra: str) -> None:
         cmd = [str(uv_exe()), *args]
         log.info("uv: %s", subprocess.list2cmdline(cmd))
         self._proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-            env=_uv_env(), **no_window(),
+            env={**_uv_env(), **env_extra}, **no_window(),
         )
         tail: list[str] = []
         try:
