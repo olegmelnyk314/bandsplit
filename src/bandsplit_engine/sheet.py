@@ -340,6 +340,39 @@ def _save_project(song_dir: Path, project: dict) -> None:
     tmp.replace(song_dir / "project.json")
 
 
+def _isolate_vocals(song_dir: Path, project: dict) -> tuple[np.ndarray, int]:
+    """Голос із повного треку (для пісень без поділу). Whisper на чистому вокалі помиляється
+    набагато менше, ніж на міксі; якщо поділ не вдався — розпізнаємо прямо з міксу."""
+    import time
+
+    src = song_dir / project.get("original", "")
+    if not src.is_file():
+        raise RuntimeError(tr("У цій пісні немає доріжки вокалу — нема з чого розпізнавати слова."))
+    data, sr = audio.read_wav(src)
+    if data.shape[0] == 1:
+        data = np.concatenate([data, data])
+    last = [0.0]
+
+    def progress(pct: float) -> None:
+        now = time.monotonic()
+        if now - last[0] >= 0.3:
+            last[0] = now
+            emit("progress", stage="asr_vocals", pct=round(pct, 1))
+
+    try:
+        from . import separate
+
+        emit("progress", stage="asr_vocals", pct=0)
+        stems, _ = separate.separate(
+            np.ascontiguousarray(data[:2], dtype=np.float32), "htdemucs_6s", separate.pick_device("auto"),
+            on_progress=progress, on_status=lambda s: None, cpu_fallback=True, refine_bass=False,
+        )
+        return _mono(stems["vocals"]), sr
+    except Exception as exc:  # noqa: BLE001 — немає моделі / пам'яті: краще з міксу, ніж нічого
+        log(f"Голос не виділено ({exc}) — розпізнаю з повного треку")
+        return _mono(data), sr
+
+
 def _sheet_from_asr(song_dir: Path, project: dict, job: dict, duration: float) -> None:
     """Слова розпізнаються з доріжки вокалу (Whisper); результат кешується в words.json."""
     from . import asr
@@ -355,11 +388,13 @@ def _sheet_from_asr(song_dir: Path, project: dict, job: dict, duration: float) -
             words = None
     if words is None:
         st = next((s for s in project.get("stems", []) if s.get("id") == "vocals"), None)
-        if not st or not (song_dir / st["file"]).is_file():
-            raise RuntimeError(tr("У цій пісні немає доріжки вокалу — нема з чого розпізнавати слова."))
-        data, sr = audio.read_wav(song_dir / st["file"])
-        vocals = _mono(data)
-        act = vocal_activity(song_dir, project)
+        if st and (song_dir / st["file"]).is_file():
+            data, sr = audio.read_wav(song_dir / st["file"])
+            vocals = _mono(data)
+            act = vocal_activity(song_dir, project)
+        else:  # пісню відкрито «без поділу» — голос виділяємо зараз, лише для розпізнавання
+            vocals, sr = _isolate_vocals(song_dir, project)
+            act = np.zeros(0)
 
         def progress(stage: str, pct: float) -> None:
             if stage == "download":
