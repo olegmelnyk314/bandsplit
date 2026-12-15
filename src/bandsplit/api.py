@@ -8,6 +8,7 @@ from __future__ import annotations
 import collections
 import json
 import logging
+import os
 import threading
 import webbrowser
 from pathlib import Path
@@ -526,6 +527,27 @@ class Api:
         """Окремо від компонентів: встановити exe і ярлики (якщо компоненти вже є)."""
         selfinstall.install(desktop=desktop)
         return self._app_info()
+
+    @_result
+    def uninstall_app(self) -> bool:
+        """Кнопка в налаштуваннях: запускаємо видалювач (він дочекається, поки закриється вікно) і закриваємо програму."""
+        if not selfinstall.running_installed():
+            raise RuntimeError(tr("Ця копія не встановлена — видаліть її через «Параметри Windows → Програми» або просто видаліть файл."))
+        if self.busy():
+            raise RuntimeError(tr("Зачекайте завершення обробки."))
+        selfinstall.launch(selfinstall.installed_exe(), "--uninstall", "--yes", "--wait-pid", str(os.getpid()))
+        log.info("Видалення: видалювач запущено, закриваю вікно")
+
+        def close() -> None:
+            import time
+
+            time.sleep(0.5)
+            self._shutdown()
+            if self._window is not None:
+                self._window.destroy()
+
+        threading.Thread(target=close, name="uninstall-close", daemon=True).start()
+        return True
 
     # ------------------------------------------------------------ оновлення ---
     @_result

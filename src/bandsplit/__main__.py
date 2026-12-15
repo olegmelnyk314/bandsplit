@@ -5,6 +5,8 @@
     python -m bandsplit --status   → стан компонентів
     python -m bandsplit --serve    → режим розробки: без вікна, інтерфейс у браузері за надрукованою адресою
     BandSplit.exe --uninstall      → видалення (викликається з «Програми та компоненти»)
+    BandSplit.exe --uninstall --yes --wait-pid N → те саме з кнопки в налаштуваннях: без питання,
+                                     спершу чекаємо, поки закриється вікно програми (процес N)
 """
 from __future__ import annotations
 
@@ -77,7 +79,24 @@ def _message(text: str, title: str = "BandSplit", ask: bool = False) -> bool:
         return not ask
 
 
-def _uninstall() -> int:
+def _wait_pid(pid: int, timeout: float = 60.0) -> None:
+    """Дочекатися завершення процесу (вікна програми), щоб його файли вже не були зайняті."""
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        handle = k32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        if handle:
+            k32.WaitForSingleObject(handle, int(timeout * 1000))
+            k32.CloseHandle(handle)
+    except (AttributeError, OSError):
+        pass
+    import time
+
+    time.sleep(1.5)  # WebView2 закриває свої процеси трохи пізніше
+
+
+def _uninstall(args: list[str]) -> int:
     from . import i18n, logsetup, selfinstall
     from .i18n import tr
     from .settings import Settings
@@ -85,7 +104,12 @@ def _uninstall() -> int:
     logsetup.setup()
     settings = Settings()
     i18n.set_lang(settings.lang)
-    if not _message(tr("Видалити BandSplit і завантажені компоненти?\n\nРозібрані пісні залишаться в папці:\n{path}", path=str(settings.library)), ask=True):
+    if "--wait-pid" in args:
+        try:
+            _wait_pid(int(args[args.index("--wait-pid") + 1]))
+        except (IndexError, ValueError):
+            pass
+    if "--yes" not in args and not _message(tr("Видалити BandSplit і завантажені компоненти?\n\nРозібрані пісні залишаться в папці:\n{path}", path=str(settings.library)), ask=True):
         return 1
     selfinstall.uninstall()
     _message(tr("BandSplit видалено. Дякуємо, що користувались!"))
@@ -104,7 +128,7 @@ def main() -> int:
     if "--serve" in args:
         return _serve()
     if "--uninstall" in args:
-        return _uninstall()
+        return _uninstall(args)
     from .app import main as app_main
 
     app_main()

@@ -1756,6 +1756,10 @@ function showSettings() {
         <button class="btn sm ghost" id="set-report">${icon("bug")}${esc(t("Повідомити про проблему"))}</button>
       </div>
     </div>
+    <div class="field set-danger"><label>${esc(t("Видалення"))}</label>
+      <p class="note" style="margin:0 0 8px">${esc(t("Програма стоїть у вашій папці користувача ({path}) — так їй не потрібні права адміністратора, а оновлення ставляться без запитань Windows.", { path: S.app?.install_dir || "AppData\\Local\\Programs\\BandSplit" }))}</p>
+      <button class="btn sm danger" id="set-uninstall" ${S.app?.running_installed ? "" : `disabled title="${esc(t("Доступно у встановленій програмі"))}"`}>${icon("trash")}${esc(t("Видалити BandSplit…"))}</button>
+    </div>
     <p class="muted" style="font-size:12px;margin:16px 0 0">BandSplit ${esc(S.data.version)} · ${esc(t("поділ — Demucs (Meta AI), ноти — basic-pitch (Spotify)"))} ·
       <a href="#" id="set-repo">github.com/${esc(S.data.repo)}</a></p>`;
   const m = modal({ title: t("Налаштування"), body, buttons: [{ label: t("Готово"), kind: "primary" }] });
@@ -1791,6 +1795,16 @@ function showSettings() {
   $("#set-upd-go", body).onclick = () => { m.close(); startUpdate(); };
   $("#set-logs", body).onclick = () => api("open_logs");
   $("#set-report", body).onclick = () => { m.close(); showFeedback("bug"); };
+  $("#set-uninstall", body).onclick = async () => {
+    const ok = await confirmBox(t("Видалити BandSplit?"),
+      t("Будуть видалені програма, ярлики й завантажені компоненти (PyTorch, моделі — кілька ГБ). Розібрані пісні залишаться в папці {path} — їх можна видалити вручну.", { path: S.settings.library_resolved || "" }),
+      t("Видалити"));
+    if (!ok) return;
+    try {
+      await api("uninstall_app");
+      document.body.innerHTML = `<div class="restarting"><b>${esc(t("Видаляю BandSplit…"))}</b><span>${esc(t("Вікно зараз закриється."))}</span></div>`;
+    } catch (err) { toast(t("Не вдалося"), err.message, "err"); }
+  };
   $("#set-repo", body).onclick = (e) => { e.preventDefault(); api("open_url", `https://github.com/${S.data.repo}`); };
   $("#set-tour", body).onclick = async () => {
     S.settings = await api("save_settings", { tour: { home: false, song: false } });
