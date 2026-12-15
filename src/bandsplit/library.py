@@ -28,13 +28,38 @@ def clean_prefs(raw) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     return {
         "pitch": _int(raw.get("pitch"), -12, 12, 0),
-        "meter": _int(raw.get("meter"), 2, 12, 4),
-        "downbeat": _int(raw.get("downbeat"), 0, 11, 0),
+        # None — користувач не обирав: розмір і першу долю програма визначає сама
+        "meter": _int(raw.get("meter"), 2, 12, 4) if raw.get("meter") is not None else None,
+        "downbeat": _int(raw.get("downbeat"), 0, 11, 0) if raw.get("downbeat") is not None else None,
         "nudge": _int(raw.get("nudge"), -300, 300, 0),
         "mode": "steady" if raw.get("mode") == "steady" else "song",
         "bpm": round(_num(raw.get("bpm"), 20, 300) or 0, 1),
         "lyrics_offset": round(_num(raw.get("lyrics_offset"), -60, 60) or 0, 2),
+        "edit": clean_edit(raw.get("edit")),
     }
+
+
+def clean_edit(raw) -> dict:
+    """Правки міні-редактора (файли не змінюються): вирізані шматки, плавний вхід / вихід, прив'язка до долей."""
+    raw = raw if isinstance(raw, dict) else {}
+    cuts = []
+    for c in (raw.get("cuts") if isinstance(raw.get("cuts"), list) else [])[:200]:
+        if isinstance(c, list) and len(c) == 2:
+            a, b = _num(c[0], 0, 86400), _num(c[1], 0, 86400)
+            if a is not None and b is not None and b - a >= 0.05:
+                cuts.append([round(a, 3), round(b, 3)])
+    merged: list[list[float]] = []
+    for a, b in sorted(cuts):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    def fade(v) -> float:
+        x = _num(v)
+        return round(min(30.0, max(0.0, x)), 2) if x is not None else 0.0
+
+    return {"cuts": merged, "fade_in": fade(raw.get("fade_in")), "fade_out": fade(raw.get("fade_out")),
+            "snap": raw.get("snap") is not False}
 
 
 def clean_chords(raw) -> list[list]:
@@ -109,6 +134,7 @@ def _clean(raw: dict, fallback_title: str) -> dict:
         "source_name": _text(raw.get("source_name")),
         "created": _text(raw.get("created"), 20),
         "model": _text(raw.get("model"), 40),
+        "split": _clean_split(raw.get("split")),
         "device": "cuda" if raw.get("device") == "cuda" else "cpu",
         "duration": _num(raw.get("duration")) or 0.0,
         "sample_rate": int(_num(raw.get("sample_rate"), 1, 400000) or 44100),
@@ -131,6 +157,13 @@ def _clean(raw: dict, fallback_title: str) -> dict:
         "prefs": clean_prefs(raw.get("prefs")),
         "timings": {_text(k, 24): v for k, v in ((k, _num(v)) for k, v in list(timings.items())[:32]) if v is not None},
     }
+
+
+def _clean_split(raw) -> dict | None:
+    """Як розібрано: {stems: "6"|"4"|"2", quality: "fast"|"good"|"max", shifts}; None — стара пісня."""
+    if not isinstance(raw, dict) or raw.get("stems") not in ("6", "4", "2", "1") or raw.get("quality") not in ("fast", "good", "max"):
+        return None
+    return {"stems": raw["stems"], "quality": raw["quality"], "shifts": _int(raw.get("shifts"), 1, 10, 1)}
 
 
 def _read_project(song_dir: Path) -> dict | None:

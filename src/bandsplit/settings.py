@@ -12,9 +12,32 @@ log = logging.getLogger(__name__)
 
 MODELS = ("htdemucs_6s", "htdemucs_ft", "htdemucs")
 DEVICES = ("auto", "cuda", "cpu")
+SPLITS = ("6", "4", "2", "1")  # скільки доріжок: усі / вокал-бас-ударні-решта / голос і музика / без поділу
+QUALITIES = ("fast", "good", "max")
+
+
+def split_plan(split: str, quality: str) -> dict:
+    """Що саме запускати для обраних «доріжок» і «якості»."""
+    split = split if split in SPLITS else "6"
+    quality = quality if quality in QUALITIES else "good"
+    if split == "1":
+        model = "none"  # без поділу: лише аналіз і міні-редактор
+    elif split == "6":
+        model = "htdemucs_6s"
+    else:
+        model = "htdemucs" if quality == "fast" else "htdemucs_ft"
+    return {"model": model, "shifts": 2 if quality == "max" else 1,
+            "refine_bass": split == "6" and quality != "fast", "two_stems": split == "2",
+            "split": split, "quality": quality}
+
+
+def _split_from_model(model: str) -> tuple[str, str]:
+    return {"htdemucs_ft": ("4", "good"), "htdemucs": ("4", "fast")}.get(model, ("6", "good"))
 DEFAULTS = {
     "library_dir": "",
-    "model": "htdemucs_6s",
+    "model": "htdemucs_6s",  # застаріле: тепер split + quality (лишається для сумісності)
+    "split": "6",
+    "quality": "good",
     "device": "auto",
     "features": {"analysis": True, "drums_midi": True, "melody_midi": True, "tabs": True, "reaper": True},
     "export_format": "mp3",
@@ -23,6 +46,7 @@ DEFAULTS = {
     "skipped_version": "",
     "ui_scale": 1.0,  # масштаб інтерфейсу: 0.9 | 1.0 | 1.15
     "library_limit_gb": 5,  # 0 — без ліміту; понад ліміт найдавніше відкриті пісні йдуть у Кошик
+    "tour": {"home": False, "song": False},  # чи вже показано знайомство
     # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
     "metronome": {"on": False, "vol": 0.8, "sound": "click", "accent": True, "subdiv": 1, "countIn": 0},
 }
@@ -37,6 +61,8 @@ class Settings:
         self.data = json.loads(json.dumps(DEFAULTS))
         try:
             stored = json.loads(self.path.read_text(encoding="utf-8"))
+            if "split" not in stored:  # налаштування зі старої версії: режим був однією моделлю
+                stored["split"], stored["quality"] = _split_from_model(stored.get("model", ""))
             self._merge(stored)
         except FileNotFoundError:
             pass
@@ -52,6 +78,10 @@ class Settings:
                     if fk in DEFAULTS["features"]:
                         self.data["features"][fk] = bool(fv)
             elif key == "model" and value in MODELS:
+                self.data[key] = value
+            elif key == "split" and value in SPLITS:
+                self.data[key] = value
+            elif key == "quality" and value in QUALITIES:
                 self.data[key] = value
             elif key == "device" and value in DEVICES:
                 self.data[key] = value
@@ -75,6 +105,10 @@ class Settings:
                     m["subdiv"] = value["subdiv"]
                 if value.get("countIn") in (0, 1, 2):
                     m["countIn"] = value["countIn"]
+            elif key == "tour" and isinstance(value, dict):
+                for tk in ("home", "song"):
+                    if isinstance(value.get(tk), bool):
+                        self.data["tour"][tk] = value[tk]
             elif key == "check_updates":
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):

@@ -16,11 +16,12 @@ SCHEMA = 1
 
 STEM_TITLES = {
     "vocals": N_("Вокал"), "guitar": N_("Гітара"), "bass": N_("Бас"), "piano": N_("Клавішні"),
-    "drums": N_("Ударні"), "other": N_("Інше"), "click": N_("Метроном"), "original": N_("Оригінал"),
+    "drums": N_("Ударні"), "other": N_("Інше"), "music": N_("Музика (мінус)"), "mix": N_("Трек"),
+    "click": N_("Метроном"), "original": N_("Оригінал"),
 }
 STEM_COLORS = {
     "vocals": "#ff5c8a", "guitar": "#ff8a3d", "bass": "#3dd6a3", "piano": "#b48cff",
-    "drums": "#ffc531", "other": "#5aa9ff", "click": "#9aa3b5", "original": "#e6e8ef",
+    "drums": "#ffc531", "other": "#5aa9ff", "music": "#4fc3d9", "mix": "#8fb3ff", "click": "#9aa3b5", "original": "#e6e8ef",
 }
 MELODIC = ("bass", "guitar", "piano", "vocals")
 
@@ -84,8 +85,11 @@ def run_job(job: dict) -> None:
     song_dir = Path(job["song_dir"])
     feats = job.get("features", {})
     model_name = job.get("model", "htdemucs_6s")
+    single = job.get("split") == "1"  # без поділу: лише аналіз, файл — сам оригінал
+    if single:
+        feats = {**feats, "drums_midi": False, "melody_midi": False, "tabs": False}
 
-    stages = ["decode", "separate", "save"]
+    stages = ["decode", "save"] if single else ["decode", "separate", "save"]
     if feats.get("analysis", True):
         stages.append("analysis")
         if feats.get("chords", True):
@@ -94,12 +98,12 @@ def run_job(job: dict) -> None:
         stages.append("drums_midi")
     if feats.get("melody_midi", True):
         stages.append("melody_midi")
-        if feats.get("tabs", True):
-            stages.append("tabs")
+    if feats.get("tabs", True) and (feats.get("melody_midi", True) or feats.get("drums_midi", True)):
+        stages.append("tabs")
     if feats.get("reaper", True):
         stages.append("reaper")
     stages.append("finish")
-    device = separate.pick_device(job.get("device", "auto"))
+    device = "cpu" if single else separate.pick_device(job.get("device", "auto"))
     if device == "cuda":
         WEIGHTS.update(separate=25, save=7, analysis=15, melody_midi=35)
     prog = Progress(stages)
@@ -113,14 +117,21 @@ def run_job(job: dict) -> None:
     log(f"Тривалість: {duration:.1f} с")
 
     # 2. Поділ
-    prog.start("separate", tr("Поділ на відеокарті…") if device == "cuda" else tr("Поділ на процесорі…"))
-    stems, device = separate.separate(
-        mix, model_name, device,
-        on_progress=lambda p: prog.update(p),
-        on_status=lambda s: emit("progress", stage="separate", pct=0, overall=prog.offsets["separate"], detail=s),
-        shifts=int(job.get("shifts", 1)),
-        cpu_fallback=job.get("device", "auto") == "auto",
-    )
+    if single:
+        stems = {"mix": mix}
+    else:
+        prog.start("separate", tr("Поділ на відеокарті…") if device == "cuda" else tr("Поділ на процесорі…"))
+        stems, device = separate.separate(
+            mix, model_name, device,
+            on_progress=lambda p: prog.update(p),
+            on_status=lambda s: emit("progress", stage="separate", pct=0, overall=prog.offsets["separate"], detail=s),
+            shifts=int(job.get("shifts", 1)),
+            cpu_fallback=job.get("device", "auto") == "auto",
+            refine_bass=bool(job.get("refine_bass", True)),
+        )
+    if job.get("two_stems"):  # «Голос і музика»: усе, крім вокалу, — одна доріжка-мінусовка
+        music = sum(v for k, v in stems.items() if k != "vocals")
+        stems = {"vocals": stems["vocals"], "music": music.astype(np.float32)}
 
     # 3. Збереження (+ які інструменти справді звучать у пісні)
     prog.start("save")
@@ -131,8 +142,9 @@ def run_job(job: dict) -> None:
     peaks: dict[str, list[float]] = {}
     stem_entries = []
     for i, (name, data) in enumerate(stems.items()):
-        rel = f"stems/{name}.wav"
-        audio.write_wav(song_dir / rel, data, sr)
+        rel = "original.flac" if single else f"stems/{name}.wav"  # без поділу доріжка — сам оригінал
+        if not single:
+            audio.write_wav(song_dir / rel, data, sr)
         peaks[name] = audio.peaks(data)
         stem_entries.append({
             "id": name, "title": _title(name), "color": STEM_COLORS.get(name, "#cccccc"),
@@ -145,7 +157,10 @@ def run_job(job: dict) -> None:
     project: dict = {
         "app": "bandsplit", "schema": SCHEMA, "title": job.get("title") or src.stem,
         "source_name": src.name, "created": time.strftime("%Y-%m-%d %H:%M"),
-        "model": model_name, "device": device, "duration": round(duration, 3), "sample_rate": sr,
+        "model": model_name, "device": device,
+        "split": {"stems": job.get("split") or ("6" if model_name == "htdemucs_6s" else "4"),
+                  "quality": job.get("quality") or ("fast" if model_name == "htdemucs" else "good"),
+                  "shifts": int(job.get("shifts", 1))}, "duration": round(duration, 3), "sample_rate": sr,
         "original": "original.flac", "stems": stem_entries, "click": None,
         "bpm": None, "beats": [], "key": None, "midi": [], "tabs": [], "reaper": None, "chords": [],
         "artist": job.get("artist") or "", "track": job.get("track") or "",
@@ -229,6 +244,12 @@ def run_job(job: dict) -> None:
             (song_dir / rel).write_text(text, encoding="utf-8-sig")
             project["tabs"].append({"stem": name, "file": rel})
             project["tabs_version"] = tabs.VERSION
+        if "drums" in midi_notes:
+            (song_dir / "tabs").mkdir(exist_ok=True)
+            (song_dir / "tabs/drums.txt").write_text(
+                tabs.render_drums(midi_notes["drums"], tab_bpm, beats, f"{project['title']} — {_title('drums')}"),
+                encoding="utf-8-sig")
+            project["tabs"].append({"stem": "drums", "file": "tabs/drums.txt"})
 
     # 8. REAPER
     if "reaper" in stages:
@@ -239,7 +260,8 @@ def run_job(job: dict) -> None:
                         for e in stem_entries if e["present"]]
         if project["click"]:
             audio_tracks.append(reaper.AudioTrack(_title("click"), "click.flac", STEM_COLORS["click"], muted=True))
-        audio_tracks.append(reaper.AudioTrack(_title("original"), "original.flac", STEM_COLORS["original"], muted=True))
+        if not single:
+            audio_tracks.append(reaper.AudioTrack(_title("original"), "original.flac", STEM_COLORS["original"], muted=True))
         midi_tracks = [
             reaper.MidiTrack(f"{_title(k)} (MIDI)", v, STEM_COLORS[k], is_drum=(k == "drums"))
             for k, v in midi_notes.items()

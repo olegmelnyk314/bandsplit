@@ -179,6 +179,7 @@ class JobQueue:
         job_file.write_text(json.dumps({
             "input": job.input, "song_dir": str(song_dir), "title": job.title,
             "model": job.options.get("model", "htdemucs_6s"),
+            **{k: job.options[k] for k in ("shifts", "refine_bass", "two_stems", "split", "quality") if k in job.options},
             "device": job.options.get("device", "auto"),
             "features": job.options.get("features", {}),
             "artist": job.options.get("tags", {}).get("artist", ""),

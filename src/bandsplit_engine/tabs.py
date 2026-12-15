@@ -356,3 +356,61 @@ def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tun
         lines.extend(rows)
         lines.append("")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------- ударні ---
+DRUM_ROWS = (("HH", 42), ("SD", 38), ("BD", 36))  # хет, малий, бочка (GM)
+
+
+def render_drums(notes: list[Note], bpm: float, beats: list[float], title: str) -> str:
+    """Ударні текстом, як у барабанних табах: рядок на інструмент, шістнадцяті по долях пісні.
+    x — хет, o — удар (малий / бочка), g — тихий «привид» на малому, X / O — акцент."""
+    header = [
+        title,
+        tr("Ударні. Темп ≈ {bpm} BPM, сітка — шістнадцяті по долях пісні, розмір 4/4.", bpm=f"{bpm:g}"),
+        tr("HH — хай-хет, SD — малий барабан, BD — бочка. x / o — удар, X / O — акцент, g — тихий удар."),
+        tr("Тарілки (crash, ride) і томи поки не розпізнаються. Автоматична чернетка: перевіряйте на слух."),
+        "",
+    ]
+    if not notes or bpm <= 0:
+        return "\n".join(header + [tr("(нот не знайдено)"), ""])
+    to_step = beat_grid(beats, bpm)
+    grid: dict[int, dict[int, int]] = {}
+    for n in notes:
+        cell = grid.setdefault(to_step(n.start), {})
+        cell[n.pitch] = max(cell.get(n.pitch, 0), n.velocity)
+    first = min(grid)
+    if first < 0:  # затакт: такти лишаються цілими
+        shift = math.ceil(-first / STEPS_PER_BAR) * STEPS_PER_BAR
+        grid = {k + shift: v for k, v in grid.items()}
+    vels = sorted(v for cell in grid.values() for v in cell.values())
+    mid = vels[len(vels) // 2] if vels else 64
+    # акцент / тихий удар — лише коли сила помітно відрізняється від звичайної
+    loud = max(vels[int(len(vels) * 0.85)], mid * 1.2) if vels else 127
+    soft = min(vels[int(len(vels) * 0.12)], mid * 0.7) if vels else 0
+
+    def mark(pitch: int, vel: int) -> str:
+        if pitch == 42:
+            return "X" if vel >= loud and vel > mid else "x"
+        if pitch == 38 and vel <= soft and vel < mid:
+            return "g"
+        return "O" if vel >= loud and vel > mid else "o"
+
+    n_bars = max(grid) // STEPS_PER_BAR + 1
+    count = "".join(f"{b + 1}" + "." * (STEPS_PER_BEAT - 1) for b in range(BEATS_PER_BAR))
+    lines = list(header)
+    for first_bar in range(0, n_bars, BARS_PER_LINE):
+        bars = range(first_bar, min(n_bars, first_bar + BARS_PER_LINE))
+        number_line = "   " + "".join(f"{bar + 1:<{STEPS_PER_BAR + 1}}" for bar in bars)
+        count_line = "   " + "".join(count + " " for _ in bars)
+        rows = []
+        for label, pitch in DRUM_ROWS:
+            row = f"{label}|"
+            for bar in bars:
+                for k in range(STEPS_PER_BAR):
+                    vel = grid.get(bar * STEPS_PER_BAR + k, {}).get(pitch)
+                    row += "-" if vel is None else mark(pitch, vel)
+                row += "|"
+            rows.append(row)
+        lines += [number_line.rstrip(), count_line.rstrip(), *rows, ""]
+    return "\n".join(lines)

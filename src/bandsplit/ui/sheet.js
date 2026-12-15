@@ -57,14 +57,14 @@ function sheetCardHtml(p) {
       <h2>${icon("notes")} ${esc(t("Текст і акорди"))}</h2>
       <span class="sheet-src" id="sheet-src"></span>
       <div class="sheet-actions">
-        <button class="btn sm" id="sh-find">${icon("search")}${esc(t("Знайти текст"))}</button>
-        <button class="btn sm" id="sh-asr" title="${esc(t("Для пісень, яких немає в базі: слова розпізнаються з доріжки вокалу"))}">${icon("sparkle")}${esc(t("Розпізнати слова"))}</button>
+        <button class="btn sm feat" id="sh-find">${icon("search")}${esc(t("Знайти текст"))}</button>
+        <button class="btn sm feat" id="sh-asr" title="${esc(t("Для пісень, яких немає в базі: слова розпізнаються з доріжки вокалу"))}">${icon("sparkle")}${esc(t("Розпізнати слова"))}</button>
         <span class="sheet-offset" id="sh-offset-box" hidden>
           <button class="btn sm ghost" id="sh-earlier" title="${esc(t("Текст раніше на 0.5 с"))}">−0.5 ${esc(t("с"))}</button>
           <span class="mono" id="sh-offset"></span>
           <button class="btn sm ghost" id="sh-later" title="${esc(t("Текст пізніше на 0.5 с"))}">+0.5 ${esc(t("с"))}</button>
         </span>
-        <button class="btn sm ghost" id="sh-links" title="${esc(t("Точні таби й акорди від людей — на сайтах"))}">${icon("external")}${esc(t("Таби на сайтах"))}</button>
+        <button class="btn sm feat" id="sh-links" title="${esc(t("Точні таби й акорди від людей — на сайтах"))}">${icon("external")}${esc(t("Таби на сайтах"))}</button>
       </div>
     </div>
     <div class="sheet-prog" id="sheet-prog" hidden><span id="sheet-prog-text"></span><div class="bar"><i id="sheet-prog-bar"></i></div></div>

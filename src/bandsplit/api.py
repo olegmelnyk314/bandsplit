@@ -15,7 +15,7 @@ from pathlib import Path
 from . import __version__, bugreport, i18n, jobs, library, lyrics, paths, runtime, selfinstall, updater
 from .i18n import tr
 from .procutil import move_to_recycle_bin, open_path, reveal
-from .settings import Settings
+from .settings import Settings, split_plan
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,9 @@ def _mix_opts(opts) -> dict:
 
     out = {"start": num("start", 0, 86400), "end": num("end", 0, 86400),
            "rate": num("rate", 0.4, 1.5) or 1.0, "semitones": int(num("semitones", -12, 12) or 0)}
+    edit = library.clean_edit(o.get("edit"))
+    if edit["cuts"] or edit["fade_in"] or edit["fade_out"]:
+        out["edit"] = edit
     if out["start"] is not None and out["end"] is not None and out["end"] - out["start"] < 0.2:
         raise ValueError(tr("Фрагмент закороткий — виберіть хоча б пів секунди."))
     return out
@@ -75,6 +78,8 @@ def _mix_suffix(o: dict) -> str:
         parts.append(f"{round(o['rate'] * 100)}%")
     if o["semitones"]:
         parts.append(f"{o['semitones']:+d}")
+    if o.get("edit"):
+        parts.append(tr("з правками"))
     return f" ({', '.join(parts)})" if parts else ""
 
 
@@ -272,9 +277,10 @@ class Api:
     @_result
     def add_files(self, files: list[str], options: dict | None = None) -> list[dict]:
         s = self._settings.data
+        o = options or {}
         opts = {
-            "model": (options or {}).get("model", s["model"]),
-            "device": (options or {}).get("device", s["device"]),
+            **split_plan(o.get("split", s["split"]), o.get("quality", s["quality"])),
+            "device": o.get("device", s["device"]),
             "features": {**s["features"], **((options or {}).get("features") or {})},
         }
         return self._queue.add(files, opts)

@@ -95,7 +95,7 @@ class LibraryLimitTests(unittest.TestCase):
             for i, name in enumerate(("a", "b", "c", "d")):
                 (lib / name).mkdir()
                 (lib / name / "project.json").write_text(json.dumps(
-                    {"title": name, "created": f"2026-01-0{i + 1} 10:00"}), encoding="utf-8")
+                    {"app": "bandsplit", "title": name, "created": f"2026-01-0{i + 1} 10:00"}), encoding="utf-8")
                 (lib / name / "x.bin").write_bytes(b"0" * 1000)
             library.touch_opened(lib, "a")  # «a» найстаріша, але її щойно відкривали
             u = library.usage(lib)
@@ -116,6 +116,41 @@ class LibraryLimitTests(unittest.TestCase):
             self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
             s.update({"ui_scale": 7, "library_limit_gb": -1})
             self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
+
+
+class SplitPlanTests(unittest.TestCase):
+    def test_plans(self):
+        from bandsplit.settings import split_plan
+
+        self.assertEqual(split_plan("6", "fast")["model"], "htdemucs_6s")
+        self.assertFalse(split_plan("6", "fast")["refine_bass"])
+        self.assertTrue(split_plan("6", "good")["refine_bass"])
+        self.assertEqual(split_plan("6", "max")["shifts"], 2)
+        self.assertEqual(split_plan("4", "fast")["model"], "htdemucs")
+        self.assertEqual(split_plan("4", "good")["model"], "htdemucs_ft")
+        self.assertTrue(split_plan("2", "max")["two_stems"])
+        self.assertEqual(split_plan("x", "y")["split"], "6")
+
+    def test_old_settings_migrate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "settings.json"
+            path.write_text(json.dumps({"model": "htdemucs"}), encoding="utf-8")
+            s = Settings(path)
+            self.assertEqual((s.data["split"], s.data["quality"]), ("4", "fast"))
+
+    def test_edit_cleaned(self):
+        e = library.clean_edit({"cuts": [[5, 7], [1, 2], [6, 8], [3, 3.01], "x"], "fade_in": 99, "snap": False})
+        self.assertEqual(e["cuts"], [[1, 2], [5, 8]])
+        self.assertEqual((e["fade_in"], e["fade_out"], e["snap"]), (30, 0, False))
+        prefs = library.clean_prefs({})
+        self.assertIsNone(prefs["meter"])  # не обирали — визначає програма
+        self.assertIsNone(prefs["downbeat"])
+        self.assertEqual(library.clean_prefs({"meter": 3, "downbeat": 0})["meter"], 3)
+
+    def test_project_split_cleaned(self):
+        p = library._clean({"split": {"stems": "2", "quality": "max", "shifts": 2}}, "x")
+        self.assertEqual(p["split"], {"stems": "2", "quality": "max", "shifts": 2})
+        self.assertIsNone(library._clean({"split": {"stems": "9"}}, "x")["split"])
 
 
 class SettingsTests(unittest.TestCase):

@@ -22,11 +22,13 @@ def run_extras(job: dict) -> None:
     song_dir = Path(job["song_dir"])
     project = json.loads((song_dir / "project.json").read_text(encoding="utf-8"))
     what = [w for w in ORDER if w in set(job.get("what") or [])]
-    if "tabs" in what and "melody_midi" not in what:
-        have = {m.get("stem") for m in project.get("midi", []) if (song_dir / m.get("file", "")).is_file()}
-        if not ({"bass", "guitar"} & have):
-            what.insert(what.index("tabs"), "melody_midi")
     stems = {s["id"]: s for s in project.get("stems", []) if s.get("present") is not False}
+    if "tabs" in what:  # таби пишуться з нот: яких нот ще немає — спершу їх
+        have = {m.get("stem") for m in project.get("midi", []) if (song_dir / m.get("file", "")).is_file()}
+        if "melody_midi" not in what and not ({"bass", "guitar"} & have) and ({"bass", "guitar"} & set(stems)):
+            what.insert(what.index("tabs"), "melody_midi")
+        if "drums_midi" not in what and "drums" not in have and "drums" in stems:
+            what.insert(0, "drums_midi")
     bpm = float(project.get("bpm") or 120.0)
     project.setdefault("midi", [])
     total = len(what)
@@ -70,7 +72,7 @@ def run_extras(job: dict) -> None:
                             for sid, s in stems.items()]
             if project.get("click"):
                 audio_tracks.append(reaper.AudioTrack(_title("click"), project["click"], STEM_COLORS["click"], muted=True))
-            if project.get("original"):
+            if project.get("original") and not any(s.get("file") == project["original"] for s in stems.values()):
                 audio_tracks.append(reaper.AudioTrack(_title("original"), project["original"], STEM_COLORS["original"], muted=True))
             midi_tracks = []
             for m in project.get("midi", []):

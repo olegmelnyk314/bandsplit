@@ -14,6 +14,7 @@ class StemPlayer {
     this.masterVol = 1;
     this.compare = false; // A/B: чути лише оригінал
     this.loop = { on: false, a: 0, b: 0 };
+    this.edit = { cuts: [], fadeIn: 0, fadeOut: 0 }; // міні-редактор: вирізане пропускається, краї — плавно
     this.playing = false;
     this.listeners = new Set();
     this.beforePlay = null; // async () => {} — відлік метронома перед стартом
@@ -69,7 +70,7 @@ class StemPlayer {
   latency() { return this.semitones && this.shifter ? this.shiftLatency : 0; }
 
   audible(lane) {
-    if (this.compare) return lane.kind === "original";
+    if (this.compare && this.lanes.some((l) => l.kind === "original")) return lane.kind === "original";
     const anySolo = this.lanes.some((l) => l.solo);
     return anySolo ? lane.solo : !lane.mute;
   }
@@ -80,7 +81,37 @@ class StemPlayer {
       if (l.gain) { l.el.volume = 1; l.gain.gain.setTargetAtTime(v, this.ctx.currentTime, 0.01); }
       else l.el.volume = Math.max(0, Math.min(1, v * this.masterVol));
     }
-    if (this.out) this.out.gain.setTargetAtTime(this.masterVol, this.ctx.currentTime, 0.01);
+    if (this.out) this.out.gain.setTargetAtTime(this.masterVol * this._fadeGain(this.time()), this.ctx.currentTime, 0.01);
+  }
+
+  /** Правки міні-редактора: {cuts: [[a, b]...], fade_in, fade_out} у секундах пісні. */
+  setEdit(e) {
+    this.edit = {
+      cuts: (e?.cuts || []).map((c) => [+c[0], +c[1]]).sort((x, y) => x[0] - y[0]),
+      fadeIn: Math.max(0, +e?.fade_in || 0), fadeOut: Math.max(0, +e?.fade_out || 0),
+    };
+    this.applyVolumes();
+    this._emit();
+  }
+
+  /** Початок і кінець того, що лишилось після вирізання країв. */
+  keepBounds() {
+    let s = 0, e = this.duration;
+    for (const [a, b] of this.edit.cuts) if (a <= s + 0.02) s = Math.max(s, b);
+    for (const [a, b] of [...this.edit.cuts].reverse()) if (b >= e - 0.02) e = Math.min(e, a);
+    return [s, Math.max(s, e)];
+  }
+
+  cutAt(t) { return this.edit.cuts.find(([a, b]) => t >= a && t < b - 0.005); }
+
+  _fadeGain(t) {
+    const { fadeIn, fadeOut } = this.edit;
+    if (!fadeIn && !fadeOut) return 1;
+    const [s, e] = this.keepBounds();
+    let g = 1;
+    if (fadeIn > 0 && t < s + fadeIn) g = Math.min(g, Math.max(0, (t - s) / fadeIn));
+    if (fadeOut > 0 && t > e - fadeOut) g = Math.min(g, Math.max(0, (e - t) / fadeOut));
+    return Math.sin((g * Math.PI) / 2) ** 2;
   }
 
   /** Зміна тону в півтонах (−12…+12). 0 — обробку повністю вимикаємо (жодних артефактів і затримки). */
@@ -97,6 +128,12 @@ class StemPlayer {
     let t = this.time();
     if (this.loop.on && (t < this.loop.a || t >= this.loop.b)) t = this.loop.a;
     if (t >= this.duration - 0.05) t = 0;
+    if (this.edit.cuts.length) {
+      const [s, e] = this.keepBounds();
+      if (t < s || t >= e - 0.05) t = s;
+      const c = this.cutAt(t);
+      if (c) t = c[1];
+    }
     this.lanes.forEach((l) => { l.el.currentTime = t; l.el.playbackRate = this.rate; });
     this.playing = true;
     const token = (this._playToken = (this._playToken || 0) + 1);
@@ -148,7 +185,14 @@ class StemPlayer {
 
   _tick() {
     const t = this.time();
-    if (this.loop.on && t >= this.loop.b) {
+    const cut = this.playing && this.edit.cuts.length ? this.cutAt(t) : null;
+    if (this.edit.fadeIn || this.edit.fadeOut) this.out?.gain.setTargetAtTime(this.masterVol * this._fadeGain(t), this.ctx.currentTime, 0.015);
+    if (cut) {
+      // вирізаний шматок — перестрибуємо; вирізано до кінця — стоп на початку того, що лишилось
+      if (cut[1] >= this.duration - 0.05 && !this.loop.on) { this.pause(); this.seek(this.keepBounds()[0]); return; }
+      const to = cut[1] >= this.duration - 0.05 ? this.loop.a : cut[1];
+      this.lanes.forEach((l) => { l.el.currentTime = to; });
+    } else if (this.loop.on && t >= this.loop.b) {
       this.lanes.forEach((l) => { l.el.currentTime = this.loop.a; });
     } else if (this.playing && performance.now() - this._lastSync > 400) {
       // Підтягуємо доріжки, що «втекли» від головної більш ніж на 45 мс

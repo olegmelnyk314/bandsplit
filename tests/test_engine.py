@@ -75,6 +75,23 @@ class TabsTests(unittest.TestCase):
         self.assertIn("нот не знайдено", tabs.render([], 120, [], tabs.BASS_TUNINGS, "T", True))
 
 
+class DrumTabsTests(unittest.TestCase):
+    def test_basic_rock_beat(self):
+        beats = [i * 0.5 for i in range(16)]  # 120 BPM, 4 такти
+        notes = []
+        for i, b in enumerate(beats):
+            notes.append(Note(b, b + 0.1, 42, 80))  # хет на кожну долю
+            notes.append(Note(b, b + 0.1, 36 if i % 2 == 0 else 38, 90))  # бочка на 1 і 3, малий на 2 і 4
+        text = tabs.render_drums(notes, 120, beats, "t")
+        rows = {line[:2]: line for line in text.splitlines() if line[:3] in ("HH|", "SD|", "BD|")}
+        self.assertEqual(rows["BD"][3:20], "o-------o-------|")
+        self.assertEqual(rows["SD"][3:20], "----o-------o---|")
+        self.assertEqual(rows["HH"][3:20].replace("X", "x"), "x---x---x---x---|")
+
+    def test_empty(self):
+        self.assertIn(tabs.tr("(нот не знайдено)"), tabs.render_drums([], 120, [], "t"))
+
+
 class ReaperTests(unittest.TestCase):
     def test_project_structure(self):
         text = reaper.build_project(
@@ -220,6 +237,24 @@ class MixRangeTests(unittest.TestCase):
         self.assertEqual(float(y[0, 0]), 0.0)  # плавний вхід — без клацання
         self.assertEqual(float(y[0, 44100]), 1.0)
         self.assertIs(cut(x, 44100, None, None), x)
+
+    def test_edit_cuts_and_fades(self):
+        import numpy as np
+
+        from bandsplit_engine.mixdown import apply_edit
+
+        sr = 1000
+        x = np.ones((2, sr * 10), dtype=np.float32)
+        y = apply_edit(x, sr, {"cuts": [[2, 3], [5, 7]], "fade_in": 1, "fade_out": 0.5}, None, None)
+        self.assertEqual(y.shape[1], sr * 7)  # 10 с − 1 − 2
+        self.assertEqual(float(y[0, 0]), 0.0)
+        self.assertAlmostEqual(float(y[0, sr * 4 + 500]), 1.0)
+        self.assertLess(float(y[0, -1]), 0.01)
+        # фрагмент 4–9 с з вирізаним 5–7 → 3 с
+        z = apply_edit(x, sr, {"cuts": [[5, 7]]}, 4, 9)
+        self.assertEqual(z.shape[1], sr * 3)
+        with self.assertRaises(RuntimeError):
+            apply_edit(x, sr, {"cuts": [[0, 10]]}, None, None)
 
 
 if __name__ == "__main__":

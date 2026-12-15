@@ -376,9 +376,12 @@ class Installer:
 
     def _fetch_model(self) -> None:
         """Модель Demucs качаємо зараз, а не під час першої пісні: після «Готово» має працювати без інтернету."""
-        from .settings import Settings
+        from .settings import Settings, split_plan
 
-        model = Settings().data.get("model") or "htdemucs_6s"
+        data = Settings().data
+        model = split_plan(data.get("split", "6"), data.get("quality", "good"))["model"]
+        if model == "none":  # «без поділу» — модель знадобиться, щойно оберуть поділ
+            model = "htdemucs_6s"
         proc = subprocess.run(
             [str(env_python()), "-m", "bandsplit_engine", "fetch", model],
             capture_output=True, text=True, encoding="utf-8", errors="replace",

@@ -321,6 +321,13 @@ def rebuild_tabs(song_dir: Path, project: dict) -> None:
         (song_dir / "tabs").mkdir(exist_ok=True)
         (song_dir / rel).write_text(text, encoding="utf-8-sig")
         made.append({"stem": name, "file": rel})
+    entry = next((m for m in project.get("midi", []) if m.get("stem") == "drums"), None)
+    if entry and (song_dir / entry["file"]).is_file():
+        (song_dir / "tabs").mkdir(exist_ok=True)
+        (song_dir / "tabs/drums.txt").write_text(
+            tabs.render_drums(read_midi(song_dir / entry["file"]), bpm, beats, f"{project.get('title', '')} — {_title('drums')}"),
+            encoding="utf-8-sig")
+        made.append({"stem": "drums", "file": "tabs/drums.txt"})
     if made:
         project["tabs"] = made
         project["tabs_version"] = tabs.VERSION
