@@ -87,7 +87,7 @@ class Api:
         self._events_lock = threading.Lock()
         self._install: runtime.Installer | None = None
         self._install_state: dict = {"running": False}
-        self._queue = jobs.JobQueue(lambda: self._settings.library, self._push)
+        self._queue = jobs.JobQueue(lambda: self._settings.library, self._on_queue_event)
         self._mixes = 0
         self._sheets: set[str] = set()
         self._status_cache: tuple[float, dict] | None = None
@@ -97,6 +97,31 @@ class Api:
     def _push(self, ev: dict) -> None:
         with self._events_lock:
             self._events.append(ev)
+
+    def _on_queue_event(self, ev: dict) -> None:
+        self._push(ev)
+        if ev.get("type") == "job_done":
+            threading.Thread(target=self._enforce_limit, args=({ev.get("song_id") or ""},), daemon=True).start()
+
+    def _enforce_limit(self, keep: set[str]) -> None:
+        """Бібліотека більша за ліміт — найдавніше відкриті пісні в Кошик (звідти можна відновити)."""
+        limit = int(self._settings.data.get("library_limit_gb") or 0) * 1024**3
+        if limit <= 0:
+            return
+        lib = self._settings.library
+        keep = set(keep) | {j["song_id"] for j in self._queue.snapshot() if j.get("song_id")}
+        removed = []
+        for s in library.over_limit(lib, limit, keep):
+            try:
+                move_to_recycle_bin(lib / s["id"])
+                self._queue.forget_song(s["id"])
+                removed.append(s["title"])
+            except OSError as exc:
+                log.warning("Автоочищення: %s — %s", s["id"], exc)
+        if removed:
+            log.info("Автоочищення бібліотеки: у Кошик %d пісень", len(removed))
+            self._push({"type": "library"})
+            self._push({"type": "library_cleaned", "titles": removed, "limit_gb": limit // 1024**3})
 
     def _attach(self, window) -> None:
         self._window = window
@@ -272,6 +297,7 @@ class Api:
     @_result
     def get_song(self, song_id: str) -> dict:
         data = library.load_song(self._settings.library, song_id)
+        library.touch_opened(self._settings.library, song_id)
         data["media"] = f"{self._media_base}/lib/{song_id}/"
         return data
 
@@ -310,6 +336,24 @@ class Api:
         library.update_project(self._settings.library, song_id, {"title": title})
         self._push({"type": "library"})
         return library.list_songs(self._settings.library)
+
+    @_result
+    def library_usage(self) -> dict:
+        u = library.usage(self._settings.library)
+        return {"total": u["total"], "count": len(u["songs"])}
+
+    @_result
+    def clear_library(self) -> list[dict]:
+        """Усі пісні — у Кошик Windows (крім тих, що зараз обробляються)."""
+        lib = self._settings.library
+        busy = {j["song_id"] for j in self._queue.snapshot() if j.get("song_id") and j["status"] in ("queued", "running")}
+        for s in library.list_songs(lib):
+            if s["id"] in busy:
+                continue
+            move_to_recycle_bin(lib / s["id"])
+            self._queue.forget_song(s["id"])
+        self._push({"type": "library"})
+        return library.list_songs(lib)
 
     @_result
     def delete_song(self, song_id: str) -> list[dict]:
@@ -417,6 +461,33 @@ class Api:
                 self._sheets.discard(song_id)
 
         threading.Thread(target=work, name="sheet", daemon=True).start()
+        return {"started": True}
+
+    @_result
+    def make_extras(self, song_id: str, what: list[str]) -> dict:
+        """У фоні доробити пісню без повторного поділу: drums_midi / melody_midi / tabs / reaper."""
+        d = library.song_dir(self._settings.library, song_id)
+        what = [w for w in what or [] if w in ("drums_midi", "melody_midi", "tabs", "reaper")]
+        if not what:
+            raise ValueError("nothing to do")
+        key = f"extras:{song_id}"
+        if key in self._sheets:
+            return {"started": False}
+        self._sheets.add(key)
+
+        def work() -> None:
+            try:
+                jobs.run_extras({"song_dir": str(d), "what": what}, lambda stage, pct, detail: self._push(
+                    {"type": "extras_progress", "song_id": song_id, "stage": stage, "pct": pct, "detail": detail}))
+                self._push({"type": "extras_done", "song_id": song_id, "what": what})
+                self._push({"type": "library"})
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Доробити пісню")
+                self._push({"type": "extras_error", "song_id": song_id, "error": str(exc)})
+            finally:
+                self._sheets.discard(key)
+
+        threading.Thread(target=work, name="extras", daemon=True).start()
         return {"started": True}
 
     @_result

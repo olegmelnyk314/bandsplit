@@ -495,3 +495,31 @@ h2 .badge.beta { font-size: 10px; }
 .zbtn.wide { font-size: 12px; padding: 0 9px; }
 .zbtn.ico svg { width: 17px; height: 17px; }
 .zsep { height: 20px; }
+
+/* діалог «Розібрати трек» (файли додано не з головного екрана) */
+.brand { cursor: pointer; }
+.start-dlg .sub-title { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 700; margin: 14px 0 8px; }
+.start-dlg .choice.compact label { padding: 9px 12px; }
+.start-dlg .choice.compact small { font-size: 12px; }
+.start-dlg .toggles.compact { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; }
+
+.extra-btn { margin-top: 8px; }
+
+/* акорди підряд (коли тексту немає) */
+.chord-flow { display: flex; flex-direction: column; gap: 8px; }
+.cf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cf { display: inline-flex; align-items: baseline; gap: 5px; background: var(--panel-2); border: 1px solid transparent; border-radius: 9px; padding: 6px 11px; cursor: pointer; font: 700 15px var(--mono); }
+.cf small { font: 600 11px var(--mono); color: var(--muted); }
+.cf:hover { border-color: var(--line-2); }
+.cf.now, .cf.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel-2)); }
+.cf-arrow { color: var(--faint); font-style: normal; }
+
+/* живий темп біля часу */
+.live-bpm { display: inline-flex; align-items: baseline; gap: 4px; padding: 4px 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); cursor: help; }
+.live-bpm span { color: var(--accent); font-size: 14px; }
+.live-bpm b { font: 700 16px var(--mono); min-width: 2.2ch; text-align: right; }
+.live-bpm small { color: var(--muted); font-size: 10.5px; font-weight: 700; }
+
+#lib-clear { display: grid; place-items: center; width: 22px; height: 20px; padding: 0; border-radius: 6px; color: var(--faint); }
+#lib-clear svg { width: 13px; height: 13px; }
+#lib-clear:hover { background: var(--panel); color: var(--err); }

@@ -72,31 +72,65 @@ function sheetCardHtml(p) {
   </div>`;
 }
 
-/** Акорди по тактах, коли тексту ще немає: | Am | F | C G | … */
+/** Розмір такту (3 чи 4 долі) і перша сильна доля — за тим, де змінюються акорди:
+ *  акорди майже завжди міняються на початку такту. Повертає {meter, downbeat, sure}. */
+function guessMeter(beats, chords) {
+  if (!beats || beats.length < 16 || !chords || chords.length < 6) return null;
+  const idx = (tm) => { // найближча доля
+    let lo = 0, hi = beats.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (beats[m] < tm) lo = m; else hi = m; }
+    return Math.abs(beats[lo] - tm) < Math.abs(beats[hi] - tm) ? lo : hi;
+  };
+  const changes = chords.slice(1).map((c) => idx(c[0]));
+  const score = (m) => {
+    let best = { s: -1, d: 0 };
+    for (let d = 0; d < m; d++) {
+      const hit = changes.filter((i) => ((i - d) % m + m) % m === 0).length / changes.length;
+      if (hit > best.s) best = { s: hit, d };
+    }
+    return best;
+  };
+  const s3 = score(3), s4 = score(4);
+  // у 4/4 зміни на кожній 2-й долі теж «влучають» у 3? ні — але 4/4 часто міняє на 1 і 3, тому 3/4 обираємо лише з запасом
+  if (s3.s > s4.s + 0.15 && s3.s > 0.6) return { meter: 3, downbeat: s3.d, sure: s3.s };
+  return { meter: 4, downbeat: s4.d, sure: s4.s };
+}
+
+/** Акорди, коли тексту ще немає: просто підряд, як грати — «Am ×2 → F → C G». */
 function barsSheet(p, semi, flats, meter, downbeat) {
   const beats = p.beats || [];
   const list = p.chords || [];
   if (!list.length) return `<p class="note">${esc(t("Акорди ще не розпізнані."))}</p>`;
-  const bars = [];
-  if (beats.length > 8) {
-    const starts = beats.filter((_, i) => ((((i - downbeat) % meter) + meter) % meter) === 0);
-    starts.forEach((a, k) => {
-      const b = starts[k + 1] ?? p.duration;
-      const names = [];
-      for (const c of list) if (c[1] > a + 0.05 && c[0] < b - 0.05 && names[names.length - 1] !== c[2]) names.push(c[2]);
-      bars.push({ t: a, e: b, names });
-    });
-  } else {
-    for (const c of list) bars.push({ t: c[0], e: c[1], names: [c[2]] });
+  const beatLen = beats.length > 8 ? (beats[beats.length - 1] - beats[0]) / (beats.length - 1) : 0;
+  // зливаємо однакові акорди поспіль
+  const runs = [];
+  for (const c of list) {
+    const last = runs[runs.length - 1];
+    if (last && last.name === c[2] && c[0] - last.e < 0.3) last.e = c[1];
+    else runs.push({ t: c[0], e: c[1], name: c[2] });
   }
-  // підряд однакові такти без змін — зливаємо в «%» (повтор такту)
-  const rows = [];
-  for (let i = 0; i < bars.length; i += 4) rows.push(bars.slice(i, i + 4));
-  return `<div class="bars">${rows.map((row) => `<div class="bar-row">${row.map((b, j) => {
-    const prev = j ? row[j - 1] : null;
-    const same = prev && prev.names.join() === b.names.join() && b.names.length === 1;
-    return `<div class="bar" data-t="${b.t}" data-e="${b.e}">${same ? `<i>%</i>` : b.names.map((n) => `<b style="color:${chordColor(n)}">${esc(chordName(n, semi, flats))}</b>`).join(" ") || "·"}</div>`;
-  }).join("")}</div>`).join("")}</div>`;
+  const barLen = beatLen * meter;
+  const lenText = (r) => {
+    if (!barLen) return "";
+    const bars = (r.e - r.t) / barLen;
+    if (bars >= 1.75) return `×${Math.round(bars)}`;
+    if (bars < 0.75) return Math.round((r.e - r.t) / beatLen) <= 1 ? "¼" : "½";
+    return "";
+  };
+  // новий рядок — після паузи без акордів або кожні ~8 тактів, на зміні акорду
+  const rows = [[]];
+  let rowStart = runs[0].t;
+  runs.forEach((r, i) => {
+    const prev = runs[i - 1];
+    const gap = prev && r.t - prev.e > Math.max(1.5, barLen);
+    if (rows[rows.length - 1].length && (gap || (barLen && r.t - rowStart >= barLen * 8 - 0.1))) { rows.push([]); rowStart = r.t; }
+    rows[rows.length - 1].push(r);
+  });
+  return `<div class="chord-flow">${rows.map((row) => `<div class="cf-row">${row.map((r) => {
+    const len = lenText(r);
+    return `<span class="cf" data-t="${r.t}" data-e="${r.e}"><b style="color:${chordColor(r.name)}">${esc(chordName(r.name, semi, flats))}</b>${len ? `<small>${len}</small>` : ""}</span>`;
+  }).join(`<i class="cf-arrow">›</i>`)}</div>`).join("")}</div>
+    ${beatLen ? `<p class="note">${esc(t("Розмір {m}/4 · ×2 — два такти, ½ — пів такту. Клік по акорду — перемотати.", { m: meter }))}</p>` : ""}`;
 }
 
 function sheetLinesHtml(sheet, semi, flats) {

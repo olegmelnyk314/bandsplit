@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 import logging
 import re
 from pathlib import Path
@@ -212,3 +213,69 @@ def new_song_dir(library: Path, title: str) -> Path:
         candidate = library / f"{base} ({n})"
         n += 1
     return candidate
+
+
+# ------------------------------------------------------------------ місце ---
+OPENED_FILE = ".bandsplit_opened.json"  # коли кожну пісню відкривали востаннє (для автоочищення)
+
+
+def _dir_size(path: Path) -> int:
+    total = 0
+    for f in path.rglob("*"):
+        try:
+            if f.is_file():
+                total += f.stat().st_size
+        except OSError:
+            pass
+    return total
+
+
+def _opened(library: Path) -> dict:
+    try:
+        data = json.loads((library / OPENED_FILE).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def touch_opened(library: Path, song_id: str) -> None:
+    data = _opened(library)
+    data[song_id] = time.time()
+    try:
+        (library / OPENED_FILE).write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def usage(library: Path) -> dict:
+    """Скільки займає бібліотека: {total, songs: [{id, title, size, last}]} (last — коли відкривали або створили)."""
+    opened = _opened(library)
+    songs = []
+    for d in library.iterdir() if library.is_dir() else []:
+        if not d.is_dir() or not (d / "project.json").is_file():
+            continue
+        p = _read_project(d) or {}
+        try:
+            created = time.mktime(time.strptime(p.get("created", ""), "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            created = (d / "project.json").stat().st_mtime
+        songs.append({"id": d.name, "title": p.get("title", d.name), "size": _dir_size(d),
+                      "last": max(created, float(opened.get(d.name) or 0))})
+    return {"total": sum(s["size"] for s in songs), "songs": songs}
+
+
+def over_limit(library: Path, limit_bytes: int, keep: set[str]) -> list[dict]:
+    """Які пісні прибрати, щоб влізти в ліміт: найдавніше відкриті першими; keep не чіпаємо."""
+    if limit_bytes <= 0:
+        return []
+    u = usage(library)
+    total = u["total"]
+    out = []
+    for s in sorted(u["songs"], key=lambda x: x["last"]):
+        if total <= limit_bytes:
+            break
+        if s["id"] in keep:
+            continue
+        out.append(s)
+        total -= s["size"]
+    return out

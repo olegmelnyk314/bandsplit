@@ -487,7 +487,44 @@ async function install(forceCpu, desktop) {
 
 async function pickFiles() {
   const files = await api("pick_files");
-  if (files && files.length) addFiles(files);
+  if (files && files.length) queueFiles(files);
+}
+
+/** Файли додали не з головного екрана — спершу спитати, як розбирати (режим і що ще зробити). */
+function queueFiles(files) {
+  if (!S.runtime?.ready) { toast(t("Спершу встановіть компоненти"), "", "err"); return; }
+  if (S.view === "home") { addFiles(files); return; }
+  const st = S.settings;
+  let model = MODELS[st.model] ? st.model : "htdemucs_6s";
+  const feats = { ...st.features };
+  const names = files.map((f) => String(f).split(/[\\/]/).pop());
+  const body = document.createElement("div");
+  body.className = "start-dlg";
+  body.innerHTML = `<p class="muted" style="margin:0 0 12px">${esc(names.length === 1 ? names[0] : t("Файлів: {n}", { n: names.length }) + " — " + names.slice(0, 3).join(", ") + (names.length > 3 ? "…" : ""))}</p>
+    <div class="sub-title">${esc(t("Як розділяти"))}</div>
+    <div class="choice compact">${Object.entries(MODELS).map(([id, m]) => `
+      <label><input type="radio" name="sd-model" value="${id}" ${id === model ? "checked" : ""}><span class="radio"></span>
+        <span><b>${esc(t(m.title))}</b><small>${esc(t(m.desc))}</small></span></label>`).join("")}</div>
+    <div class="sub-title">${esc(t("Що ще зробити"))}</div>
+    <div class="toggles compact">${FEATURES.map(([key, title]) => `
+      <label class="toggle"><input type="checkbox" data-sd-feature="${key}" ${feats[key] ? "checked" : ""}><span class="sw"></span>
+        <span><b>${esc(t(title))}${BETA_FEATURES.includes(key) ? betaBadge() : ""}</b></span></label>`).join("")}</div>`;
+  const { close } = modal({
+    title: t("Розібрати трек"), body,
+    buttons: [
+      { label: t("Скасувати"), kind: "ghost" },
+      { label: t("Почати"), kind: "primary", icon: "play", fn: async () => {
+        S.settings = await api("save_settings", { model, features: feats });
+        addFiles(files);
+      } },
+    ],
+  });
+  $$('input[name="sd-model"]', body).forEach((el) => (el.onchange = () => (model = el.value)));
+  const tabsBox = $('[data-sd-feature="tabs"]', body);
+  const syncTabs = () => { tabsBox.disabled = !feats.melody_midi; if (!feats.melody_midi) { feats.tabs = false; tabsBox.checked = false; } };
+  $$("[data-sd-feature]", body).forEach((el) => (el.onchange = () => { feats[el.dataset.sdFeature] = el.checked; syncTabs(); }));
+  syncTabs();
+  return close;
 }
 
 async function addFiles(files) {
@@ -529,6 +566,19 @@ async function openSong(id) {
   renderSong();
 }
 
+/** Темп у цьому місці пісні: медіана інтервалів між ~8 сусідніми долями. */
+function localBpm(beats, tm) {
+  if (!beats || beats.length < 9) return 0;
+  let lo = 0, hi = beats.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (beats[m] < tm) lo = m; else hi = m; }
+  const a = Math.max(0, lo - 4), b = Math.min(beats.length - 1, a + 8);
+  const d = [];
+  for (let i = Math.max(0, b - 8) + 1; i <= b; i++) d.push(beats[i] - beats[i - 1]);
+  d.sort((x, y) => x - y);
+  const med = d[d.length >> 1];
+  return med > 0.15 ? 60 / med : 0;
+}
+
 /** Інструменти, яких у пісні, схоже, немає (модель усе одно видає доріжку — там лише просочування). */
 function absentStems(p) {
   const maxLevel = Math.max(...p.stems.map((s) => s.level || 0), 1e-6);
@@ -540,10 +590,14 @@ function songLanes(data) {
   const p = data.project;
   const maxLevel = Math.max(...p.stems.map((s) => s.level || 0), 1e-6);
   const absent = absentStems(p);
-  const stems = S.showAbsent === data.id ? p.stems : p.stems.filter((s) => !absent.includes(s.id));
-  const lanes = stems.map((s) => ({
+  // «Відсутні» доріжки ховаємо з екрана, але НЕ зі звуку: разом усі доріжки = оригінал,
+  // тож «мікс без змін» звучить так само гучно й повно, як оригінал. Сховані — в кінці (клавіші 1–9 не зсуваються).
+  const showAll = S.showAbsent === data.id;
+  const order = showAll ? p.stems : [...p.stems.filter((s) => !absent.includes(s.id)), ...p.stems.filter((s) => absent.includes(s.id))];
+  const lanes = order.map((s) => ({
     id: s.id, kind: "stem", title: stemTitle(s.id, s.title), color: STEMS[s.id]?.color || s.color,
     rel: s.file, url: data.media + s.file, quiet: absent.includes(s.id) || (s.level || 0) < maxLevel * 0.15,
+    hidden: !showAll && absent.includes(s.id),
   }));
   if (p.original) lanes.push({ id: "original", kind: "original", title: stemTitle("original"), color: STEMS.original.color, rel: p.original, url: data.media + p.original, mute: true });
   return lanes;
@@ -567,7 +621,7 @@ function renderSong() {
         <h1 title="${esc(p.title)}">${esc(p.title)}</h1>
         <div class="meta">
           <span>${icon("clock")}${fmtDur(p.duration)}</span>
-          ${p.bpm ? `<span title="${esc(t("Темп (оцінка)"))}">${icon("metronome")}${p.bpm} BPM</span>` : ""}
+          ${p.bpm ? `<span title="${esc(t("Середній темп пісні. Темп у кожному місці — біля таймера під час відтворення."))}">${icon("metronome")}≈ ${Math.round(p.bpm)} BPM</span>` : ""}
           ${key ? `<span id="m-key" title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}<b>${esc(key)}</b></span>` : ""}
           <span title="${esc(t("Модель поділу"))}: ${esc(modelTitle)}">${icon("sliders")}${esc(t("Інструментів: {n}", { n: p.stems.length - absentStems(p).length }))}</span>
           <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${t("{n} с", { n: Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0)) })}</span>
@@ -584,6 +638,7 @@ function renderSong() {
     <div class="transport">
       <button class="play" id="t-play" title="${esc(t("Відтворення (пробіл)"))}">${icon("play")}</button>
       <div class="time" id="t-time">0:00.0 <small>/ ${fmtTime(p.duration)}</small></div>
+      ${(p.beats || []).length > 8 ? `<div class="live-bpm" id="t-live-bpm" title="${esc(t("Темп у цьому місці пісні (з урахуванням вашої швидкості). Живі музиканти трохи прискорюються й сповільнюються — тут видно, як саме."))}"><span>♩</span><b id="t-live-bpm-v">–</b><small>BPM</small></div>` : ""}
       <div class="tgroup" title="${esc(t("Швидкість без зміни тону"))}">
         <label>${esc(t("Темп"))}</label>
         <input type="range" id="t-speed" min="0.4" max="1.5" step="0.01" value="1" style="width:84px" title="${esc(t("Подвійний клік — 100%"))}">
@@ -632,7 +687,7 @@ function renderSong() {
       <div class="lanes" id="lanes">
         ${chordRowHtml(p)}
         ${lanes.map((l, i) => `
-          <div class="lane ${l.quiet ? "quiet" : ""}" data-i="${i}" style="--c:${l.color}">
+          <div class="lane ${l.quiet ? "quiet" : ""}" data-i="${i}" style="--c:${l.color}${l.hidden ? ";display:none" : ""}">
             <div class="ctl">
               <div class="name">${esc(l.title)}<small data-quiet="${esc(t("майже тиша"))}"></small></div>
               <div class="row">
@@ -660,7 +715,7 @@ function absentNote(data) {
   const shown = S.showAbsent === data.id;
   return `<div class="absent-note">${icon("info")}<span>${esc(shown
     ? t("Показано також доріжки інструментів, яких у треку, схоже, немає: {names}.", { names })
-    : t("Сховано — у треку їх, схоже, немає: {names}.", { names }))}</span>
+    : t("Сховано з екрана — у треку їх, схоже, немає: {names}. У міксі вони звучать, тож разом усе = оригінал.", { names }))}</span>
     <button class="btn sm ghost" id="a-absent">${esc(shown ? t("Сховати") : t("Показати"))}</button></div>`;
 }
 
@@ -680,20 +735,27 @@ function filesSection(data) {
         <div class="fn">${esc(stemTitle(m.stem))}<small>${esc(t("{n} нот", { n: m.notes }))} · ${esc(m.file)}</small></div>
         <button class="btn sm" data-open="${esc(m.file)}" title="${esc(t("Відкрити в програмі за замовчуванням (MuseScore, Guitar Pro…)"))}">${icon("external")}</button>
         <button class="btn sm ghost" data-reveal="${esc(m.file)}" title="${reveal}">${icon("folder")}</button></div>`).join("")
-        : `<p class="note">${esc(t("Ноти не створювались (увімкніть «Ноти» перед обробкою)."))}</p>`}
+        : `<p class="note">${esc(t("Ноти ще не створювались."))}</p>
+           <button class="btn sm primary extra-btn" data-extra="drums_midi,melody_midi">${icon("notes")}${esc(t("Створити ноти"))}</button>`}
+      ${midi.length && !midi.some((m) => m.stem !== "drums") ? `<button class="btn sm extra-btn" data-extra="melody_midi">${icon("notes")}${esc(t("Додати ноти мелодій"))}</button>` : ""}
       ${midi.length ? `<p class="note">${esc(t("Автоматична чернетка. Ноти відкриваються в MuseScore (безкоштовно) як партитура."))}</p>` : ""}</div>
     <div class="card"><h2>${icon("tab")} ${esc(t("Таби"))}${betaBadge()}</h2>
       ${tabs.length ? tabs.map((tb) => `<div class="file-row"><i style="background:${STEMS[tb.stem]?.color}"></i>
         <div class="fn">${esc(stemTitle(tb.stem))}<small>${esc(tb.file)}</small></div>
         <button class="btn sm" data-tab="${esc(tb.file)}" data-title="${esc(stemTitle(tb.stem))}">${esc(t("Переглянути"))}</button></div>`).join("")
         + `<p class="note">${esc(t("Бета: таби пишуться автоматично з нот і поки часто виходять дивними. Беріть їх як підказку й перевіряйте на слух."))}</p>`
-        : `<p class="note">${esc(p.model === "htdemucs_6s" ? t("Табів немає (потрібні «Ноти мелодій» і «Таби»).") : t("Для гітарних табів оберіть режим «Усі інструменти»."))}</p>`}
+        : `<p class="note">${esc(p.stems.some((s) => s.id === "guitar") ? t("Табів ще немає — можна створити зараз, без повторного розбору.") : t("Таби для баса можна створити зараз. Гітарні — лише в режимі «Усі інструменти» (тут гітара в «Іншому»)."))}</p>
+           ${p.stems.some((s) => ["bass", "guitar"].includes(s.id) && s.present !== false) ? `<button class="btn sm primary extra-btn" data-extra="tabs">${icon("tab")}${esc(t("Створити таби"))}</button>` : ""}`}
       ${tabs.length && midi.length && (p.tabs_version || 1) < 2 ? `<div class="file-row"><div class="fn">${esc(t("Є новий, зручніший варіант табів"))}<small>${esc(t("акорди для початківців + ноти без стрибків по грифу"))}</small></div>
         <button class="btn sm primary" id="a-tabs-upd">${icon("refresh")}${esc(t("Оновити таби"))}</button></div>` : ""}</div>
     ${p.reaper ? `<div class="card"><h2>${icon("daw")} REAPER</h2>
       <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.filter((s) => s.present !== false).length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
         <button class="btn sm" data-open="${esc(p.reaper)}">${icon("external")} ${esc(t("Відкрити"))}</button></div>
-      <p class="note">${esc(t("Метроном і оригінал додані вимкненими. Щоб MIDI зазвучало, додайте на доріжку інструмент (наприклад, ReaSynth або барабанний VST)."))}</p></div>` : ""}
+      <p class="note">${esc(t("Метроном і оригінал додані вимкненими. Щоб MIDI зазвучало, додайте на доріжку інструмент (наприклад, ReaSynth або барабанний VST)."))}</p>
+      <button class="btn sm ghost extra-btn" data-extra="reaper" title="${esc(t("Перезібрати проєкт з усіма доріжками й нотами, які є зараз"))}">${icon("refresh")}${esc(t("Оновити проєкт"))}</button></div>`
+    : `<div class="card"><h2>${icon("daw")} REAPER</h2>
+      <p class="note">${esc(t("Проєкт ще не створювався: усі доріжки (і ноти, якщо є) по треках, темп пісні."))}</p>
+      <button class="btn sm primary extra-btn" data-extra="reaper">${icon("daw")}${esc(t("Створити проєкт REAPER"))}</button></div>`}
   </div>`;
 }
 
@@ -703,8 +765,11 @@ function bindSong(player, data, lanes) {
   let prefsTimer = 0;
   const savePrefs = () => { clearTimeout(prefsTimer); prefsTimer = setTimeout(() => api("save_song_prefs", data.id, prefs).then((r) => { p.prefs = r; }).catch(() => {}), 700); };
   let sheetUi = null;
+  // розмір такту: що обрав користувач, інакше — визначений за зміною акордів (3/4 чи 4/4)
+  const guess = prefs.meter ? null : guessMeter(p.beats, p.chords);
   const metro = (S.metro = new Metronome(player, p.beats, {
-    ...(S.settings.metronome || {}), meter: prefs.meter || 4, downbeat: prefs.downbeat || 0, nudge: prefs.nudge || 0,
+    ...(S.settings.metronome || {}), meter: prefs.meter || guess?.meter || 4,
+    downbeat: prefs.downbeat != null ? prefs.downbeat : guess?.downbeat || 0, nudge: prefs.nudge || 0,
     mode: prefs.mode === "steady" || (p.beats || []).length < 8 ? "steady" : "song", bpm: prefs.bpm || p.bpm || 120,
   }));
   $("#a-absent")?.addEventListener("click", () => {
@@ -788,6 +853,7 @@ function bindSong(player, data, lanes) {
   });
   syncLanes();
 
+  const liveBpmEl = $("#t-live-bpm-v");
   // --- відтворення й час ---
   const x2t = (clientX, rect) => view.a + Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * (view.b - view.a);
   const update = (tm) => {
@@ -803,6 +869,11 @@ function bindSong(player, data, lanes) {
     playhead.style.left = fx(tm) + "px";
     playhead.hidden = tm < view.a || tm > view.b;
     timeEl.innerHTML = `${fmtTime(tm)} <small>/ ${fmtTime(p.duration)}</small>`;
+    if (liveBpmEl) {
+      const v = localBpm(p.beats, tm);
+      const txt = v ? String(Math.round(v * player.rate)) : "–";
+      if (liveBpmEl.textContent !== txt) liveBpmEl.textContent = txt;
+    }
     const frac = Math.max(0, Math.min(1, (tm - view.a) / span)) * 100;
     laneEls.forEach((el) => (el.querySelector(".played").style.width = frac + "%"));
     // лише коли стан змінився: якщо міняти іконку щокадру, клік «губиться» (натиснули на стару, відпустили на нову)
@@ -1039,6 +1110,15 @@ function bindSong(player, data, lanes) {
   $$("[data-reveal]").forEach((b) => (b.onclick = () => api("reveal", data.id, b.dataset.reveal)));
   $$("[data-open]").forEach((b) => (b.onclick = () => api("open_file", data.id, b.dataset.open).catch((e) => toast(t("Не вдалося відкрити файл"), e.message, "err"))));
   $$("[data-tab]").forEach((b) => (b.onclick = () => showTab(data, b.dataset.tab, b.dataset.title)));
+  // доробити пісню без повторного поділу: ноти, таби, REAPER
+  $$("[data-extra]").forEach((b) => (b.onclick = async () => {
+    $$("[data-extra]").forEach((x) => (x.disabled = true));
+    b.dataset.label = b.innerHTML;
+    b.innerHTML = `${icon("refresh")}${esc(t("Запускаю…"))}`;
+    const r = await api("make_extras", data.id, b.dataset.extra.split(",")).catch((err) => ({ error: err.message }));
+    if (r.error) { toast(t("Не вдалося"), r.error, "err"); $$("[data-extra]").forEach((x) => (x.disabled = false)); b.innerHTML = b.dataset.label; }
+    else S.extrasBtn = b.dataset.extra;
+  }));
   $("#a-tabs-upd")?.addEventListener("click", async (e) => {
     e.currentTarget.disabled = true;
     const r = await api("sheet_make", data.id, null, null, false, null, true).catch((err) => ({ error: err.message }));
@@ -1159,12 +1239,14 @@ function exportMenu(player, data, lanes) {
   const fmt = S.settings.export_format || "mp3";
   const current = () => {
     const g = {};
+    if (player.compare && p.original) return { [p.original]: 1 }; // зараз чути оригінал
     player.lanes.forEach((l) => { if (l.kind !== "original" && player.audible(l)) g[l.rel] = l.vol; });
     return g;
   };
   const without = (id) => Object.fromEntries(stems.filter((s) => s.id !== id).map((s) => [s.rel, 1]));
   const items = [
     { label: t("Як зараз чути"), hint: t("з урахуванням M/S і гучності"), gains: current, name: t("мій мікс") },
+    ...(p.original ? [{ label: t("Оригінал без поділу"), hint: t("лише свій темп, тон і фрагмент"), gains: () => ({ [p.original]: 1 }), name: t("оригінал") }] : []),
     t("Мінуси (без однієї партії)"),
     ...stems.filter((s) => !s.quiet).map((s) => {
       const label = STEMS[s.id]?.without ? t(STEMS[s.id].without) : `- ${s.title}`;
@@ -1410,6 +1492,17 @@ function showFeedback(kind = "bug", context = "") {
 }
 
 // ------------------------------------------------------------- settings ---
+function fmtSize(bytes) {
+  return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} ${t("ГБ")}` : `${Math.round(bytes / 1024 ** 2)} ${t("МБ")}`;
+}
+
+/** Масштаб усього інтерфейсу (налаштування). */
+function applyScale() {
+  const z = S.settings?.ui_scale || 1;
+  document.documentElement.style.zoom = z === 1 ? "" : String(z);
+  window.dispatchEvent(new Event("resize")); // перемалювати хвилі під новий розмір
+}
+
 function showSettings() {
   const s = S.settings;
   const info = S.runtime?.info;
@@ -1420,6 +1513,11 @@ function showSettings() {
       <div class="seg" id="set-lang">${[["auto", t("Як у Windows")], ...LANGS].map(([v, name]) => `<button data-v="${v}" class="${(s.language || "auto") === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
     <div class="field"><label>${esc(t("Папка бібліотеки (куди зберігаються розібрані пісні)"))}</label>
       <div class="path"><input id="set-lib" value="${esc(s.library_resolved)}" readonly><button class="btn" id="set-lib-pick">${esc(t("Змінити…"))}</button></div></div>
+    <div class="field"><label>${esc(t("Масштаб інтерфейсу"))}</label>
+      <div class="seg" id="set-scale">${[[0.9, t("Дрібніше")], [1, t("Звичайний")], [1.15, t("Більше")]].map(([v, name]) => `<button data-v="${v}" class="${(s.ui_scale || 1) === v ? "on" : ""}">${esc(name)}</button>`).join("")}</div></div>
+    <div class="field"><label>${esc(t("Місце під бібліотеку"))} <span class="muted" id="set-usage"></span></label>
+      <div class="seg" id="set-limit">${[0, 2, 5, 10, 20, 50].map((v) => `<button data-v="${v}" class="${(s.library_limit_gb ?? 5) === v ? "on" : ""}">${esc(v ? `${v} ${t("ГБ")}` : t("Без ліміту"))}</button>`).join("")}</div>
+      <p class="note">${esc(t("Коли бібліотека перевищує ліміт, пісні, які найдовше не відкривали, після обробки нової переміщуються в Кошик Windows (звідти можна відновити)."))}</p></div>
     <div class="field"><label>${esc(t("Обчислення"))}</label>
       <div class="seg" id="set-device">${DEVICES.map(([v, name, tip]) => `<button data-v="${v}" class="${s.device === v ? "on" : ""}" title="${esc(t(tip))}">${esc(t(name))}</button>`).join("")}</div>
       <p class="note" id="set-device-note">${esc(t((DEVICES.find((d) => d[0] === s.device) || DEVICES[0])[2]))}</p></div>
@@ -1453,6 +1551,16 @@ function showSettings() {
     const dir = await api("pick_library_dir");
     if (dir) { S.settings = await api("save_settings", { library_dir: dir }); $("#set-lib", body).value = S.settings.library_resolved; await reloadLibrary(); }
   };
+  $$("#set-scale button", body).forEach((b) => (b.onclick = async () => {
+    S.settings = await api("save_settings", { ui_scale: +b.dataset.v });
+    applyScale();
+    $$("#set-scale button", body).forEach((x) => x.classList.toggle("on", x === b));
+  }));
+  $$("#set-limit button", body).forEach((b) => (b.onclick = async () => {
+    S.settings = await api("save_settings", { library_limit_gb: +b.dataset.v });
+    $$("#set-limit button", body).forEach((x) => x.classList.toggle("on", x === b));
+  }));
+  api("library_usage").then((u) => { const el = $("#set-usage", body); if (el) el.textContent = `· ${t("зараз {size}, пісень: {n}", { size: fmtSize(u.total), n: u.count })}`; }).catch(() => {});
   $$("#set-device button", body).forEach((b) => (b.onclick = async () => {
     S.settings = await api("save_settings", { device: b.dataset.v });
     $$("#set-device button", body).forEach((x) => x.classList.toggle("on", x === b));
@@ -1507,7 +1615,7 @@ async function poll() {
   if (r.install) { S.install = r.install; if (S.view === "setup") rerenderMain = true; }
   if (r.update) S.update = r.update;
   for (const ev of r.events || []) {
-    if (ev.type === "dropped") addFiles(ev.files);
+    if (ev.type === "dropped") queueFiles(ev.files);
     else if (ev.type === "runtime") {
       S.runtime = await api("runtime_status");
       if (S.runtime.ready && S.view === "setup") { setView("home"); toast(t("Готово! Програму встановлено"), t("Перетягніть пісню у вікно, щоб почати."), "ok", null, 9000); }
@@ -1515,6 +1623,8 @@ async function poll() {
     } else if (ev.type === "job_done") {
       if (S.view === "job" && S.queue.find((j) => j.id === S.jobId)?.song_id === ev.song_id) { openSong(ev.song_id); rerenderMain = false; }
       else toast(t("Готово: {title}", { title: ev.title }), t("Пісня з'явилась у бібліотеці"), "ok", { label: t("Відкрити"), fn: () => openSong(ev.song_id) });
+    } else if (ev.type === "library_cleaned") {
+      toast(t("Звільнено місце"), t("Бібліотека перевищила {gb} ГБ — у Кошик переміщено: {names}", { gb: ev.limit_gb, names: ev.titles.join(", ") }), "", { label: t("Налаштування"), fn: () => showSettings() }, 12000);
     } else if (ev.type === "mix_done") {
       toast(t("Мікс збережено"), ev.name, "ok", { label: t("Показати"), fn: () => api("reveal_path", ev.path) }, 9000);
     } else if (ev.type === "sheet_done") {
@@ -1524,6 +1634,22 @@ async function poll() {
         S.player?.seek(tm);
         toast(t("Акорди й текст готові"), "", "ok", null, 3000);
       }
+    } else if (ev.type === "extras_progress") {
+      const b = S.view === "song" && S.song?.id === ev.song_id ? $(`[data-extra="${S.extrasBtn}"]`) : null;
+      const what = { drums_midi: t("ноти ударних"), melody_midi: t("ноти мелодій"), tabs: t("таби"), reaper: "REAPER" }[ev.stage] || "";
+      if (b) b.innerHTML = `${icon("refresh")}${esc(what)}${ev.detail ? ` · ${esc(ev.detail)}` : ""} · ${Math.round(ev.pct || 0)}%`;
+    } else if (ev.type === "extras_done") {
+      S.extrasBtn = null;
+      if (S.view === "song" && S.song?.id === ev.song_id) {
+        const tm = S.player?.time() || 0;
+        await openSong(ev.song_id);
+        S.player?.seek(tm);
+      }
+      toast(t("Готово"), ev.what.map((w) => ({ drums_midi: t("ноти ударних"), melody_midi: t("ноти мелодій"), tabs: t("таби"), reaper: "REAPER" }[w])).join(", "), "ok", null, 4000);
+    } else if (ev.type === "extras_error") {
+      S.extrasBtn = null;
+      if (S.view === "song" && S.song?.id === ev.song_id) renderSong();
+      toast(t("Не вдалося доробити"), ev.error, "err");
     } else if (ev.type === "sheet_progress") {
       sheetProgress(ev);
     } else if (ev.type === "sheet_error") {
@@ -1561,11 +1687,22 @@ async function start() {
   hydrateIcons();
   setupDnD();
   $("#btn-add").onclick = () => (S.runtime?.ready ? pickFiles() : toast(t("Спершу встановіть компоненти"), "", "err"));
+  // логотип — на головний екран (там видно режим поділу й функції)
+  $(".brand").onclick = () => { if (S.runtime?.ready) { setView("home"); renderAll(); } };
   $("#btn-settings").onclick = showSettings;
   $("#btn-feedback").onclick = () => showFeedback("bug");
   $("#btn-clear-queue").onclick = async () => { await api("clear_finished"); await refreshQueue(); };
   $("#search").oninput = (e) => { S.search = e.target.value; renderSidebar(); };
   document.addEventListener("mousedown", () => closeMenu());
+  $("#lib-clear").onclick = async () => {
+    if (!S.library.length) return;
+    const u = await api("library_usage").catch(() => ({ total: 0, count: S.library.length }));
+    if (!(await confirmBox(t("Очистити бібліотеку?"), t("Усі пісні ({n}, {size}) буде переміщено в Кошик Windows — звідти їх можна відновити.", { n: u.count, size: fmtSize(u.total) }), t("Очистити"), true))) return;
+    if (S.view === "song") { S.player?.pause(); S.player?.destroy(); S.player = null; setView("home"); }
+    S.library = await api("clear_library").catch((err) => { toast(t("Не вдалося"), err.message, "err"); return S.library; });
+    renderAll();
+    toast(t("Бібліотеку очищено"), t("Пісні — у Кошику Windows"), "ok");
+  };
   $("#lib-sort").onclick = (e) => {
     e.stopPropagation();
     const r = e.currentTarget.getBoundingClientRect();
@@ -1581,6 +1718,7 @@ async function start() {
   const d = (S.data = await api("init"));
   S.runtime = d.runtime;
   S.settings = d.settings;
+  applyScale();
   S.install = d.install || { running: false };
   S.library = d.library;
   S.queue = d.queue;

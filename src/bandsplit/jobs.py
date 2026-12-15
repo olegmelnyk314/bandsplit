@@ -304,14 +304,23 @@ def _explain(tail: list[str]) -> str:
 def run_sheet(job: dict, on_progress=None) -> dict:
     """Синхронно рахує акорди / будує лист «текст + акорди» (викликати не з UI-потоку).
     on_progress(stage, pct) — для розпізнавання слів (завантаження моделі й сам розбір довгі)."""
+    return _run_engine("sheet", job, 3600 if job.get("asr") else 900, on_progress,
+                       tr("Не вдалося розпізнати акорди:"))
+
+
+def run_extras(job: dict, on_progress=None) -> dict:
+    """Доробити розібрану пісню: ноти, таби, REAPER (рушій «extras»)."""
+    return _run_engine("extras", job, 3600, on_progress, tr("Не вдалося доробити:"))
+
+
+def _run_engine(cmd: str, job: dict, timeout: float, on_progress, fail_text: str) -> dict:
     jobs_dir = paths.home() / "jobs"
     jobs_dir.mkdir(parents=True, exist_ok=True)
-    job_file = jobs_dir / f"sheet-{int(time.time() * 1000)}.json"
+    job_file = jobs_dir / f"{cmd}-{int(time.time() * 1000)}.json"
     job_file.write_text(json.dumps(job, ensure_ascii=False), encoding="utf-8")
-    timeout = 3600 if job.get("asr") else 900
     out: list[str] = []
     proc = subprocess.Popen(
-        [str(runtime.env_python()), "-m", "bandsplit_engine", "sheet", str(job_file)],
+        [str(runtime.env_python()), "-m", "bandsplit_engine", cmd, str(job_file)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
         text=True, encoding="utf-8", errors="replace", env=runtime.engine_env(), **no_window(),
     )
@@ -333,7 +342,8 @@ def run_sheet(job: dict, on_progress=None) -> dict:
             if ev.get("type") == "error":
                 raise RuntimeError(_explain([ev.get("message") or ""]) or ev.get("message"))
             if ev.get("type") == "progress" and on_progress:
-                on_progress(ev.get("stage"), ev.get("pct"))
+                on_progress(ev.get("stage"), ev.get("pct"), ev.get("detail") or "") if cmd == "extras" \
+                    else on_progress(ev.get("stage"), ev.get("pct"))
             if ev.get("type") == "done":
                 result = ev
         proc.wait()
@@ -344,7 +354,7 @@ def run_sheet(job: dict, on_progress=None) -> dict:
         job_file.unlink(missing_ok=True)
     if result is not None:
         return result
-    raise RuntimeError(tr("Не вдалося розпізнати акорди:") + " " + "\n".join(out).strip()[-300:])
+    raise RuntimeError(fail_text + " " + "\n".join(out).strip()[-300:])
 
 
 def run_mix(song_dir: Path, gains: dict[str, float], out: Path, opts: dict | None = None) -> str:

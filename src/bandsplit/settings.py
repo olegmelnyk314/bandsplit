@@ -21,6 +21,8 @@ DEFAULTS = {
     "language": "auto",  # auto | uk | ru | en
     "check_updates": True,
     "skipped_version": "",
+    "ui_scale": 1.0,  # масштаб інтерфейсу: 0.9 | 1.0 | 1.15
+    "library_limit_gb": 5,  # 0 — без ліміту; понад ліміт найдавніше відкриті пісні йдуть у Кошик
     # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
     "metronome": {"on": False, "vol": 0.8, "sound": "click", "accent": True, "subdiv": 1, "countIn": 0},
 }
@@ -77,6 +79,10 @@ class Settings:
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):
                 self.data[key] = value[:40]
+            elif key == "ui_scale" and value in (0.9, 1.0, 1.15):
+                self.data[key] = float(value)
+            elif key == "library_limit_gb" and value in (0, 2, 5, 10, 20, 50):
+                self.data[key] = int(value)
 
     def update(self, incoming: dict) -> dict:
         with self._lock:

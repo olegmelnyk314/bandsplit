@@ -88,6 +88,36 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual([s["id"] for s in songs], ["S"])
 
 
+class LibraryLimitTests(unittest.TestCase):
+    def test_oldest_opened_go_first_and_keep_is_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp)
+            for i, name in enumerate(("a", "b", "c", "d")):
+                (lib / name).mkdir()
+                (lib / name / "project.json").write_text(json.dumps(
+                    {"title": name, "created": f"2026-01-0{i + 1} 10:00"}), encoding="utf-8")
+                (lib / name / "x.bin").write_bytes(b"0" * 1000)
+            library.touch_opened(lib, "a")  # «a» найстаріша, але її щойно відкривали
+            u = library.usage(lib)
+            self.assertEqual(len(u["songs"]), 4)
+            self.assertGreaterEqual(u["total"], 4000)
+            drop = [s["id"] for s in library.over_limit(lib, 2500, keep={"b"})]
+            self.assertEqual(drop, ["c", "d"][:len(drop)])
+            self.assertNotIn("a", drop)
+            self.assertNotIn("b", drop)
+            self.assertEqual(library.over_limit(lib, 0, keep=set()), [])
+            self.assertEqual(library.over_limit(lib, 10**9, keep=set()), [])
+
+    def test_settings_scale_and_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            s = Settings(Path(tmp) / "settings.json")
+            self.assertEqual(s.data["library_limit_gb"], 5)
+            s.update({"ui_scale": 1.15, "library_limit_gb": 20})
+            self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
+            s.update({"ui_scale": 7, "library_limit_gb": -1})
+            self.assertEqual((s.data["ui_scale"], s.data["library_limit_gb"]), (1.15, 20))
+
+
 class SettingsTests(unittest.TestCase):
     def test_validation_and_persistence(self):
         with tempfile.TemporaryDirectory() as d:

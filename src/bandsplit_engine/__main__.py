@@ -70,6 +70,12 @@ def main(argv: list[str]) -> int:
             job = json.loads(open(rest[0], encoding="utf-8").read())
             run_sheet(job)
             return 0
+        if cmd == "extras":
+            from .extras import run_extras
+
+            job = json.loads(open(rest[0], encoding="utf-8").read())
+            run_extras(job)
+            return 0
         if cmd == "mix":
             from .mixdown import run_mix
 
