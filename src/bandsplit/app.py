@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from . import __version__, i18n, logsetup, paths, selfinstall
+from . import __version__, i18n, logsetup, paths, runtime, selfinstall
 from .api import Api
 from .server import MediaServer
 from .settings import Settings
@@ -53,6 +53,8 @@ def main() -> None:
         cleanup = threading.Timer(90, selfinstall.cleanup_stale_bundles)
         cleanup.daemon = True  # не тримати процес після закриття вікна
         cleanup.start()
+    # середовища, встановлені до 0.5.5, не мали msvcp140.dll поруч із python.exe — докладаємо
+    threading.Thread(target=runtime.provide_msvc_dlls, name="msvc-dlls", daemon=True).start()
     if not selfinstall.frozen():
         _set_app_id()  # у режимі розробки інакше в панелі задач буде значок python.exe
     server = MediaServer(paths.ui_dir(), lambda: settings.library)

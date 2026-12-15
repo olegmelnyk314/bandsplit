@@ -241,6 +241,25 @@ class RelaunchEnvTests(unittest.TestCase):
             self.assertTrue((lib / "msvcp140.dll").is_file() and (lib / "vcruntime140_1.dll").is_file())
             self.assertEqual((lib / "vcruntime140.dll").read_bytes(), b"own")
 
+    def test_msvc_dlls_copied_next_to_base_python(self):
+        from unittest import mock
+
+        from bandsplit import runtime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env, home = Path(tmp) / "env", Path(tmp) / "python-org"
+            env.mkdir()
+            home.mkdir()
+            (env / "pyvenv.cfg").write_text(f"home = {home}\nversion_info = 3.12\n", encoding="utf-8")
+            (env / "msvcp140.dll").write_bytes(b"m")
+            (env / "vcruntime140.dll").write_bytes(b"new")
+            (home / "vcruntime140.dll").write_bytes(b"own")
+            with mock.patch.object(runtime, "env_dir", return_value=env):
+                self.assertEqual(runtime.env_home(), home)
+                self.assertEqual(runtime.provide_msvc_dlls(), 1)  # torch ще немає — лише поруч із python.exe
+            self.assertTrue((home / "msvcp140.dll").is_file())
+            self.assertEqual((home / "vcruntime140.dll").read_bytes(), b"own")
+
 
 if __name__ == "__main__":
     unittest.main()

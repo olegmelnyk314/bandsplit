@@ -84,7 +84,7 @@ const FEATURES = [
 ];
 const STAGES = {
   decode: N_("Читання файлу"), separate: N_("Поділ на інструменти"), save: N_("Збереження доріжок"),
-  analysis: N_("Темп і тональність"), drums_midi: N_("Ноти ударних"), melody_midi: N_("Ноти мелодій"),
+  analysis: N_("Темп і тональність"), chords: N_("Акорди"), drums_midi: N_("Ноти ударних"), melody_midi: N_("Ноти мелодій"),
   tabs: N_("Таби"), reaper: N_("Проєкт REAPER"), finish: N_("Завершення"),
 };
 const INSTALL_STEPS = [N_("Інсталятор пакетів"), "Python", N_("Робоче середовище"), "PyTorch", "Demucs, librosa, basic-pitch, ffmpeg", N_("Перевірка"), N_("Моделі поділу (≈ 160 МБ)")];

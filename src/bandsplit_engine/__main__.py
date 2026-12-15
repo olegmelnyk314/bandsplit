@@ -24,6 +24,9 @@ def _check() -> int:
     import importlib.metadata as md
 
     info: dict = {"python": sys.version.split()[0]}
+    _stage("numba")
+    # до torch: torch сам підкладає свої DLL Visual C++, а аналіз темпу й акордів працює й без нього
+    import numba.core.typeconv._typeconv  # noqa: F401
     _stage("torch")
     import torch
 

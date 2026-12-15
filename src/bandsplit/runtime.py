@@ -132,27 +132,44 @@ def env_python() -> Path:
     return env_dir() / "Scripts" / "python.exe"
 
 
+def env_home() -> Path | None:
+    """Папка базового Python середовища (рядок home у pyvenv.cfg): саме з неї запускається процес."""
+    try:
+        for line in (env_dir() / "pyvenv.cfg").read_text(encoding="utf-8").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "home" and value.strip():
+                return Path(value.strip())
+    except OSError:
+        pass
+    return None
+
+
 def provide_msvc_dlls() -> int:
-    """Копіює DLL Visual C++ (з пакета msvc-runtime) поруч із DLL PyTorch. Повертає, скільки скопійовано."""
-    torch_lib = env_dir() / "Lib" / "site-packages" / "torch" / "lib"
-    if not torch_lib.is_dir():
-        return 0
+    """Копіює DLL Visual C++ (з пакета msvc-runtime) поруч із DLL PyTorch і поруч із python.exe.
+
+    Python з python.org має лише vcruntime140*.dll, а numba, scipy та інші модулі потребують ще й
+    msvcp140.dll. На ПК без встановленого Visual C++ без цього — «DLL load failed … _typeconv».
+    Повертає, скільки файлів скопійовано."""
     sources = [env_dir(), env_dir() / "Scripts", env_dir() / "Library" / "bin", env_dir() / "Lib" / "site-packages"]
+    targets = [env_dir() / "Lib" / "site-packages" / "torch" / "lib", env_home()]
     copied = 0
-    for name in MSVC_DLLS:
-        if (torch_lib / name).exists():
+    for target in targets:
+        if target is None or not target.is_dir():
             continue
-        for folder in sources:
-            src = folder / name
-            if src.is_file():
-                try:
-                    shutil.copy2(src, torch_lib / name)
-                    copied += 1
-                except OSError as exc:
-                    log.warning("Не вдалося скопіювати %s: %s", name, exc)
-                break
+        for name in MSVC_DLLS:
+            if (target / name).exists():
+                continue
+            for folder in sources:
+                src = folder / name
+                if src.is_file():
+                    try:
+                        shutil.copy2(src, target / name)
+                        copied += 1
+                    except OSError as exc:
+                        log.warning("Не вдалося скопіювати %s: %s", name, exc)
+                    break
     if copied:
-        log.info("Бібліотеки Visual C++ скопійовано в torch\\lib: %d", copied)
+        log.info("Бібліотеки Visual C++ скопійовано: %d", copied)
     return copied
 
 
