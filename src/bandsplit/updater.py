@@ -33,6 +33,14 @@ def _get_json(url: str) -> dict:
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _notes(body: str) -> str:
+    """Текст «що нового» без службового розділу про підпис коду (його вимагає SignPath)."""
+    body = body.split("### Code signing policy")[0].rstrip()
+    if body.endswith("---"):
+        body = body[:-3]
+    return body.strip()[:3000]
+
+
 def parse_release(data: dict) -> dict | None:
     """З відповіді GitHub — опис оновлення, якщо є exe-файл."""
     asset = next((a for a in data.get("assets", []) if a.get("name") == ASSET_NAME), None)
@@ -41,7 +49,8 @@ def parse_release(data: dict) -> dict | None:
     digest = asset.get("digest") or ""
     return {
         "version": str(data.get("tag_name", "")).lstrip("vV"),
-        "notes": (data.get("body") or "").strip()[:3000],
+        # службовий розділ про підпис (вимога SignPath, .github/release-footer.md) у «Що нового?» не показуємо
+        "notes": _notes(data.get("body") or ""),
         "page": data.get("html_url") or f"https://github.com/{REPO}/releases",
         "url": asset.get("browser_download_url"),
         "size": int(asset.get("size") or 0),

@@ -90,6 +90,15 @@ jobs:
           $exe = if (Test-Path signed\BandSplit.exe) { "signed\BandSplit.exe" } else { "dist\BandSplit.exe" }
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
-          if ($LASTEXITCODE -ne 0) { gh release create $tag --draft --title "BandSplit $($tag.TrimStart('v'))" --notes "" }
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --draft --title "BandSplit $($tag.TrimStart('v'))" --notes-file .github/release-footer.md
+          } else {
+            # розділ про підпис (вимога SignPath) — у кожному релізі, якщо його ще немає
+            $body = gh release view $tag --json body --jq .body
+            if ($body -notmatch 'Code signing policy') {
+              ($body + "`n" + (Get-Content .github/release-footer.md -Raw)) | Set-Content notes.md -Encoding utf8
+              gh release edit $tag --notes-file notes.md
+            }
+          }
           gh release upload $tag $exe --clobber
           (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() + "  BandSplit.exe"

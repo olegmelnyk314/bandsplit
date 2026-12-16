@@ -56,6 +56,11 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(info["url"], "https://x/BandSplit.exe")
         self.assertEqual(info["sha256"], "abcdef")
 
+    def test_notes_without_signing_footer(self):
+        body = "## New\r\n\r\n- fix\r\n\r\n---\r\n### Code signing policy\r\n\r\nFree code signing provided by SignPath.io"
+        self.assertEqual(updater.parse_release({**self.RELEASE, "body": body})["notes"], "## New\r\n\r\n- fix")
+        self.assertEqual(updater.parse_release(self.RELEASE)["notes"], "notes")
+
     def test_no_exe_or_prerelease(self):
         self.assertIsNone(updater.parse_release({**self.RELEASE, "assets": []}))
         self.assertIsNone(updater.parse_release({**self.RELEASE, "prerelease": True}))

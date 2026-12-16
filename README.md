@@ -105,7 +105,7 @@ cd src
 
 1. Підняти `__version__` у `src/bandsplit/__init__.py`, закомітити й запушити.
 2. `git tag v0.X.Y` і `git push origin v0.X.Y` — GitHub Actions збере exe ([build.yml](.github/workflows/build.yml)), відправить його в SignPath на підпис (його треба підтвердити на signpath.io) і додасть підписаний `BandSplit.exe` до релізу-чернетки `v0.X.Y`.
-3. Дописати в реліз «що нового» (цей текст показується в програмі в «Що нового?») і опублікувати. GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
+3. Дописати в реліз «що нового» над розділом «Code signing policy» (його вимагає SignPath; програма його не показує, решта тексту — у «Що нового?») і опублікувати. GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
 
 Без GitHub (непідписаний exe): `build_exe.ps1`, потім `gh release create v0.X.Y dist\BandSplit.exe --title "BandSplit 0.X.Y" --notes "що нового"` — файл обов'язково має називатися `BandSplit.exe`.
 
