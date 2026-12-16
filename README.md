@@ -103,11 +103,20 @@ cd src
 
 **Випуск нової версії** (у користувачів з'явиться банер оновлення):
 
-1. Підняти `__version__` у `src/bandsplit/__init__.py`.
-2. `powershell -ExecutionPolicy Bypass -File build_exe.ps1`
-3. `gh release create v0.X.Y dist\BandSplit.exe --title "BandSplit 0.X.Y" --notes "що нового"` — файл обов'язково має називатися `BandSplit.exe`; текст `--notes` показується в програмі в «Що нового?». GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
+1. Підняти `__version__` у `src/bandsplit/__init__.py`, закомітити й запушити.
+2. `git tag v0.X.Y` і `git push origin v0.X.Y` — GitHub Actions збере exe ([build.yml](.github/workflows/build.yml)), відправить його в SignPath на підпис (його треба підтвердити на signpath.io) і додасть підписаний `BandSplit.exe` до релізу-чернетки `v0.X.Y`.
+3. Дописати в реліз «що нового» (цей текст показується в програмі в «Що нового?») і опублікувати. GitHub сам рахує SHA-256, програма перевіряє його перед заміною.
+
+Без GitHub (непідписаний exe): `build_exe.ps1`, потім `gh release create v0.X.Y dist\BandSplit.exe --title "BandSplit 0.X.Y" --notes "що нового"` — файл обов'язково має називатися `BandSplit.exe`.
 
 Змінні середовища: `BANDSPLIT_HOME` — інша папка для компонентів, `BANDSPLIT_LIBRARY` — інша бібліотека пісень, `BANDSPLIT_DEBUG=1` — інструменти розробника у вікні. Для тестів встановлення: `BANDSPLIT_INSTALL_DIR`, `BANDSPLIT_SHORTCUT_DIR`, `BANDSPLIT_REG_KEY`, `BANDSPLIT_UPDATE_URL`.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+`BandSplit.exe` збирається з цього репозиторію на серверах GitHub ([workflow](.github/workflows/build.yml)) і підписується лише після ручного підтвердження.
+Хто відповідає за підпис, з якими сервісами з'єднується програма і як її видалити — у [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
 
 ## Подяки
 

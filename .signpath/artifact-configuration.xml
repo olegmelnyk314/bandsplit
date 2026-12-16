@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Конфігурація артефакту для SignPath (вставити в проєкт bandsplit → Artifact Configurations).
+     GitHub передає артефакт як zip; усередині — один BandSplit.exe, який підписуємо Authenticode.
+     Обмеження за метаданими (вимога SignPath Foundation): підписується лише файл з назвою продукту BandSplit. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="BandSplit.exe" product-name="BandSplit" max-matches="1">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

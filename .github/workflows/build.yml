@@ -1,0 +1,95 @@
+# Збирає BandSplit.exe на серверах GitHub і (коли SignPath підключено) підписує його.
+#
+# Підпис: SignPath Foundation (безкоштовно для open source). Щоб увімкнути, у налаштуваннях репозиторію
+#   Settings → Secrets and variables → Actions додайте:
+#     секрет  SIGNPATH_API_TOKEN          — токен користувача SignPath з правом «Submitter»
+#     змінну  SIGNPATH_ORGANIZATION_ID    — ID організації в SignPath
+#   Поки їх немає, workflow просто збирає непідписаний exe (артефакт BandSplit-unsigned).
+#
+# Випуск: запушити тег vX.Y.Z → зібраний (і підписаний) exe додається до релізу з цим тегом
+#   (реліз створюється чернеткою, якщо його ще немає; опублікувати — вручну, з описом змін).
+name: build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write  # щоб додати exe до релізу
+
+jobs:
+  build:
+    runs-on: windows-latest  # SignPath Foundation вимагає збірку на серверах GitHub
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Build BandSplit.exe
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --upgrade pip --quiet
+          .\build_exe.ps1 -Dist dist
+
+      - name: Check version matches tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = (.venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import bandsplit; print(bandsplit.__version__)").Trim()
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "Версія в коді ($v) не збігається з тегом ${{ github.ref_name }}" }
+
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: BandSplit-unsigned
+          path: dist/BandSplit.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: bandsplit
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: initial
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 86400  # підпис релізу підтверджується вручну в SignPath
+          output-artifact-directory: signed
+
+      - name: Check signature
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature signed\BandSplit.exe
+          "Підпис: $($s.Status) — $($s.SignerCertificate.Subject)"
+          if ($s.Status -ne 'Valid') { throw "exe не підписано" }
+
+      - name: Upload signed artifact
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: BandSplit-signed
+          path: signed/BandSplit.exe
+          if-no-files-found: error
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = if (Test-Path signed\BandSplit.exe) { "signed\BandSplit.exe" } else { "dist\BandSplit.exe" }
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --draft --title "BandSplit $($tag.TrimStart('v'))" --notes "" }
+          gh release upload $tag $exe --clobber
+          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() + "  BandSplit.exe"
