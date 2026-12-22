@@ -15,7 +15,7 @@ log = logging.getLogger(__name__)
 _COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _ID = re.compile(r"^[a-z_]{1,24}$")
 _REL = re.compile(r"^[^<>:\"|?*\x00-\x1f]{1,200}$")
-_CHORD = re.compile(r"^(N|[A-G][#b]?(m|7|m7|maj7|sus2|sus4|dim|aug)?)$")
+_CHORD = re.compile(r"^(N|[A-G][#b]?(m|5|7|m7|maj7|m7b5|sus2|sus4|dim|aug)?)$")
 
 
 def _int(v, lo: int, hi: int, default: int) -> int:
@@ -31,6 +31,7 @@ def clean_prefs(raw) -> dict:
         # None — користувач не обирав: розмір і першу долю програма визначає сама
         "meter": _int(raw.get("meter"), 2, 12, 4) if raw.get("meter") is not None else None,
         "downbeat": _int(raw.get("downbeat"), 0, 11, 0) if raw.get("downbeat") is not None else None,
+        "capo": _int(raw.get("capo"), 0, 11, 0),
         "nudge": _int(raw.get("nudge"), -300, 300, 0),
         "mode": "steady" if raw.get("mode") == "steady" else "song",
         "bpm": round(_num(raw.get("bpm"), 20, 300) or 0, 1),
@@ -137,6 +138,10 @@ def _clean(raw: dict, fallback_title: str) -> dict:
         "click": _rel(raw.get("click")),
         "stems": stems,
         "bpm": _num(raw.get("bpm"), 1, 400),
+        "meter": _int(raw.get("meter"), 2, 12, 4) if raw.get("meter") is not None else None,
+        "downbeat": _int(raw.get("downbeat"), 0, 11, 0) if raw.get("downbeat") is not None else None,
+        "steady": raw.get("steady") is True,
+        "analysis": _int(raw.get("analysis"), 1, 99, 1),
         "beats": [b for b in (_num(x) for x in beats[:20000]) if b is not None],
         "key": key,
         "midi": [{"stem": _text(m.get("stem"), 24), "file": r, "notes": int(_num(m.get("notes")) or 0)}

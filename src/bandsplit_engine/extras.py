@@ -16,6 +16,7 @@ ORDER = ("drums_midi", "melody_midi", "tabs", "reaper")
 
 
 def run_extras(job: dict) -> None:
+    from .analysis import bar_of
     from .pipeline import MELODIC, STEM_COLORS, _safe_name, _title
     from .sheet import _save_project, rebuild_tabs
 
@@ -84,7 +85,8 @@ def run_extras(job: dict) -> None:
             rpp_name = _safe_name(project.get("title") or "BandSplit") + ".rpp"
             (song_dir / rpp_name).write_text(
                 reaper.build_project(project.get("title") or "", project.get("bpm") or 0,
-                                     float(project.get("duration") or 0), audio_tracks, midi_tracks), encoding="utf-8")
+                                     float(project.get("duration") or 0), audio_tracks, midi_tracks,
+                                     bar_of(project)[0]), encoding="utf-8")
             project["reaper"] = rpp_name
             log(f"Проєкт REAPER: {rpp_name}")
         step(i, 100)

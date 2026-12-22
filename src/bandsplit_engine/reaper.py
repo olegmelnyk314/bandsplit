@@ -65,11 +65,12 @@ def midi_events(notes: list[Note], bpm: float, length: float, channel: int) -> l
     return lines
 
 
-def build_project(title: str, bpm: float, length: float, audio: list[AudioTrack], midi: list[MidiTrack]) -> str:
+def build_project(title: str, bpm: float, length: float, audio: list[AudioTrack], midi: list[MidiTrack],
+                  meter: int = 4) -> str:
     bpm = bpm if bpm and bpm > 0 else 120.0
     out = [
         '<REAPER_PROJECT 0.1 "7.0/x64" 0',
-        f"  TEMPO {bpm:g} 4 4",
+        f"  TEMPO {bpm:g} {meter} 4",
         "  SAMPLERATE 44100 0 0",
         "  <NOTES 0 2",
         f"    |BandSplit: {title}",

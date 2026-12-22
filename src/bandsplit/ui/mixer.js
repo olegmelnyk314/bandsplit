@@ -177,6 +177,7 @@ class StemPlayer {
       const to = cut[1] >= this.duration - 0.05 ? this.loop.a : cut[1];
       this.lanes.forEach((l) => { l.el.currentTime = to; });
     } else if (this.loop.on && t >= this.loop.b) {
+      this.onLoop?.();
       this.lanes.forEach((l) => { l.el.currentTime = this.loop.a; });
     } else if (this.playing && performance.now() - this._lastSync > 400) {
       // Підтягуємо доріжки, що «втекли» від головної більш ніж на 45 мс

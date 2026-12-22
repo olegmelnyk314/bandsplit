@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 ANALYSIS_SR = 22050
+ANALYSIS_VERSION = 2  # 2 — нейромережі для долей і акордів; старішим пісням інтерфейс пропонує «Перерахувати»
 NOTE_NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")
 NOTE_NAMES_UK = ("До", "До♯", "Ре", "Мі♭", "Мі", "Фа", "Фа♯", "Соль", "Ля♭", "Ля", "Сі♭", "Сі")
 
@@ -16,7 +17,38 @@ def to_mono(audio: np.ndarray, sr: int, target_sr: int = ANALYSIS_SR) -> np.ndar
     import librosa
 
     mono = audio.mean(axis=0) if audio.ndim == 2 else audio
+    if sr == target_sr:
+        return mono.astype(np.float32)
     return librosa.resample(mono.astype(np.float32), orig_sr=sr, target_sr=target_sr)
+
+
+def rhythm(mix_mono: np.ndarray, drums_mono: np.ndarray | None, device: str = "cpu") -> dict:
+    """Темп, долі, розмір такту й перша доля (22050 Гц). Нейромережа, а якщо не вийшло — старий спосіб."""
+    from . import beats
+
+    try:
+        out = beats.track(mix_mono, ANALYSIS_SR, device, drums_mono)
+        if out["beats"]:
+            return out
+    except Exception as e:  # noqa: BLE001 — темп не вартий того, щоб зірвати весь розбір
+        from .protocol import log
+
+        log(f"Нейромережа долей недоступна ({e}) — рахую темп за сплесками гучності")
+    bpm, found = tempo_and_beats(mix_mono if drums_mono is None else drums_mono)
+    return {"bpm": bpm, "beats": found, "steady": False, "meter": 4, "downbeat": 0, "meter_conf": 0.0}
+
+
+def store_rhythm(project: dict, info: dict) -> None:
+    project.update(bpm=info["bpm"], beats=info["beats"], meter=info["meter"], downbeat=info["downbeat"],
+                   steady=info["steady"], analysis=ANALYSIS_VERSION)
+
+
+def bar_of(project: dict) -> tuple[int, int]:
+    """(доль у такті, номер першої долі): вибір користувача важливіший за визначене програмою."""
+    prefs = project.get("prefs") if isinstance(project.get("prefs"), dict) else {}
+    meter = prefs.get("meter") or project.get("meter") or 4
+    down = prefs.get("downbeat")
+    return int(meter), int(project.get("downbeat") or 0 if down is None else down) % int(meter)
 
 
 def tempo_and_beats(rhythm_mono: np.ndarray, sr: int = ANALYSIS_SR) -> tuple[float, list[float]]:
@@ -60,8 +92,8 @@ def estimate_key(harmonic_mono: np.ndarray, sr: int = ANALYSIS_SR) -> dict:
     }
 
 
-def click_track(beats: list[float], length: int, sr: int, bpm: float) -> np.ndarray:
-    """Стерео-доріжка метронома: короткий «тік» на кожну долю, акцент — кожна 4-та."""
+def click_track(beats: list[float], length: int, sr: int, meter: int = 4, downbeat: int = 0) -> np.ndarray:
+    """Стерео-доріжка метронома: короткий «тік» на кожну долю, акцент — на першу долю такту."""
     out = np.zeros(length, dtype=np.float32)
     dur = int(0.035 * sr)
     t = np.arange(dur) / sr
@@ -72,7 +104,7 @@ def click_track(beats: list[float], length: int, sr: int, bpm: float) -> np.ndar
         start = int(b * sr)
         if start >= length:
             break
-        snd = accent if i % 4 == 0 else tick
+        snd = accent if i % meter == downbeat % meter else tick
         end = min(length, start + dur)
         out[start:end] += snd[: end - start]
     return np.stack([out, out])

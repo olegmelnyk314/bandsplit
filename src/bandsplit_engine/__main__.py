@@ -66,6 +66,10 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 2
     cmd, *rest = argv
+    if cmd in ("run", "sheet", "extras", "mix"):
+        from .power import prepare_process
+
+        prepare_process()
     try:
         if cmd == "check":
             return _check()

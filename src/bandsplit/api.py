@@ -431,9 +431,11 @@ class Api:
 
     @_result
     def sheet_make(self, song_id: str, lrclib_id: int | None = None, offset: float | None = None,
-                   recompute: bool = False, asr: str | None = None, tabs: bool = False) -> dict:
+                   recompute: bool = False, asr: str | None = None, tabs: bool = False,
+                   rhythm: bool = False, tempo_scale: float | None = None) -> dict:
         """У фоні: акорди (якщо ще немає) + лист з текстом. lrclib_id — новий текст з бази;
-        без нього — переробити з уже завантаженим текстом (наприклад, з іншим зсувом)."""
+        без нього — переробити з уже завантаженим текстом (наприклад, з іншим зсувом).
+        rhythm — наново визначити темп, долі й тональність; tempo_scale 2 / 0.5 — темп удвічі швидший / повільніший."""
         d = library.song_dir(self._settings.library, song_id)
         if song_id in self._sheets:
             return {"started": False}
@@ -457,7 +459,8 @@ class Api:
                 asr = None
         if asr:  # розпізнати слова з доріжки вокалу замість тексту з бази
             lyr = None
-        job = {"song_dir": str(d), "recompute": bool(recompute), "lyrics": lyr, "tabs": bool(tabs),
+        job = {"song_dir": str(d), "recompute": bool(recompute), "lyrics": lyr, "tabs": bool(tabs or tempo_scale),
+               "rhythm": bool(rhythm), "tempo_scale": {2: 2, 0.5: 0.5}.get(tempo_scale),
                "asr": ("en" if asr == "en" else "multi") if asr else None,
                "offset": None if offset is None else max(-60.0, min(60.0, float(offset)))}
         self._sheets.add(song_id)
@@ -470,6 +473,8 @@ class Api:
                 jobs.run_sheet(job, lambda stage, pct: self._push(
                     {"type": "sheet_progress", "song_id": song_id, "stage": stage, "pct": pct}))
                 self._push({"type": "sheet_done", "song_id": song_id})
+                if job["rhythm"] or job["tempo_scale"]:  # у списку пісень — новий темп і тональність
+                    self._push({"type": "library"})
             except Exception as exc:  # noqa: BLE001
                 log.exception("Акорди / текст")
                 self._push({"type": "sheet_error", "song_id": song_id, "error": str(exc)})

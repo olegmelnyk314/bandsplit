@@ -717,3 +717,16 @@ html[data-theme="neon"] .split-n { box-shadow: 0 0 10px rgba(0, 229, 255, .35); 
 .theme-pick i.light { background: linear-gradient(90deg, #cf6a06 0 22%, transparent 22%), linear-gradient(#fffbf4, #ebe4d7); }
 .theme-pick i.neon { background: linear-gradient(90deg, #ff2bd6 0 14%, #00e5ff 14% 22%, transparent 22%), radial-gradient(60px 30px at 80% 0, rgba(255, 43, 214, .5), transparent), linear-gradient(#18143f, #07061a); }
 html[data-theme="light"] .wave canvas { filter: saturate(1.35) brightness(.78); } /* пастельні хвилі темнішають, щоб читались на світлому */
+
+/* аплікатури акордів, підказка про перерахунок */
+.shapes { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 4px; align-items: center; }
+.shape { flex: none; display: flex; flex-direction: column; align-items: center; padding: 6px 6px 2px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg-2); color: var(--muted); }
+.shape b { font-size: 14px; }
+.shape svg .dot { fill: currentColor; stroke: none; }
+.shape svg text { fill: currentColor; stroke: none; font: 700 9px var(--font); }
+.shape.now { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--text); }
+.tip-bar { display: flex; align-items: center; gap: 10px; margin: 10px 12px; padding: 9px 12px; border-radius: 10px; font-size: 13px; color: var(--text); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.tip-bar svg { flex: none; width: 16px; height: 16px; }
+.tip-bar span { flex: 1; }
+.menu.chord-menu { width: 380px; }
+.chord-row .ctl { position: relative; }

@@ -1,4 +1,4 @@
-"""Ноти → текстова табулатура (бас і гітара). Автоматична чернетка, розмір 4/4.
+"""Ноти → текстова табулатура (бас і гітара). Автоматична чернетка.
 
 Що робимо, щоб таби було реально грати:
 * сітка — справжні долі пісні (з аналізу темпу), а не рівний крок від першої долі:
@@ -44,7 +44,7 @@ GUITAR_TUNINGS = (
     Tuning(N_("Гітара, D standard (D G C F A D)"), (38, 43, 48, 53, 57, 62), 22),
 )
 
-VERSION = 2  # 2 — простий варіант з акордами, чистка нот, позиційна аплікатура
+VERSION = 3  # 2 — простий варіант з акордами, чистка нот, позиційна аплікатура; 3 — справжні такти й септакорди
 STEPS_PER_BEAT = 4
 BEATS_PER_BAR = 4
 STEPS_PER_BAR = STEPS_PER_BEAT * BEATS_PER_BAR
@@ -81,22 +81,24 @@ def choose_tuning(notes: list[Note], tunings: tuple[Tuning, ...]) -> Tuning:
 
 
 # ------------------------------------------------------------------ сітка ---
-def beat_grid(beats: list[float], bpm: float):
+def beat_grid(beats: list[float], bpm: float, bar: tuple[int, int] = (BEATS_PER_BAR, 0)):
     """Повертає функцію «час → номер шістнадцятої» за справжніми долями.
+    bar = (доль у такті, номер першої сильної долі): з неї починається такт, раніші долі — затакт.
     До першої й після останньої долі сітку продовжуємо з середнім кроком."""
+    lead = (-bar[1] % bar[0]) * STEPS_PER_BEAT  # скільки кроків такту «минуло» до першої визначеної долі
     clean = sorted(b for b in beats if b >= 0)
     if len(clean) < 2:
         step = 60.0 / (bpm or 120.0)
         start = clean[0] if clean else 0.0
-        return lambda t: round((t - start) / step * STEPS_PER_BEAT)
+        return lambda t: lead + round((t - start) / step * STEPS_PER_BEAT)
     diffs = sorted(b - a for a, b in zip(clean, clean[1:]))
     period = diffs[len(diffs) // 2]
 
     def to_step(t: float) -> int:
         if t < clean[0]:
-            return round((t - clean[0]) / period * STEPS_PER_BEAT)
+            return lead + round((t - clean[0]) / period * STEPS_PER_BEAT)
         if t >= clean[-1]:
-            return round(((len(clean) - 1) + (t - clean[-1]) / period) * STEPS_PER_BEAT)
+            return lead + round(((len(clean) - 1) + (t - clean[-1]) / period) * STEPS_PER_BEAT)
         lo, hi = 0, len(clean) - 1
         while hi - lo > 1:
             mid = (lo + hi) // 2
@@ -105,7 +107,7 @@ def beat_grid(beats: list[float], bpm: float):
             else:
                 hi = mid
         frac = (t - clean[lo]) / max(1e-6, clean[lo + 1] - clean[lo])
-        return round((lo + frac) * STEPS_PER_BEAT)
+        return lead + round((lo + frac) * STEPS_PER_BEAT)
 
     return to_step
 
@@ -132,7 +134,7 @@ def clean_notes(notes: list[Note], mono: bool) -> list[Note]:
     return [n for n in notes if n.end - n.start >= MIN_DUR and n.velocity >= floor]
 
 
-def to_grid(notes: list[Note], to_step, mono: bool) -> dict[int, list[int]]:
+def to_grid(notes: list[Note], to_step, mono: bool, per_bar: int = STEPS_PER_BAR) -> dict[int, list[int]]:
     """Розкладає ноти по шістнадцятих: {номер кроку: [висоти від нижчої]}."""
     grid: dict[int, list[tuple[int, int]]] = {}
     for n in notes:
@@ -148,7 +150,7 @@ def to_grid(notes: list[Note], to_step, mono: bool) -> dict[int, list[int]]:
     if out:  # затакт перед першою долею: зсуваємо так, щоб усе було ≥ 0 і такти лишились цілими
         first = min(out)
         if first < 0:
-            shift = math.ceil(-first / STEPS_PER_BAR) * STEPS_PER_BAR
+            shift = math.ceil(-first / per_bar) * per_bar
             out = {k + shift: v for k, v in out.items()}
     return out
 
@@ -232,23 +234,39 @@ def assign_frets(events: list[list[int]], tuning: Tuning) -> list[dict[int, int]
 
 
 # ------------------------------------------------------- простий варіант ---
-# відкриті акорди, які знає кожен початківець: струни від 6-ї (низька E) до 1-ї; None — не грати
+# зручні відкриті аплікатури: струни від 6-ї (низька E) до 1-ї; None — не грати
+_X = None
 OPEN_SHAPES = {
-    "C": (None, 3, 2, 0, 1, 0), "D": (None, None, 0, 2, 3, 2), "E": (0, 2, 2, 1, 0, 0), "G": (3, 2, 0, 0, 0, 3),
-    "A": (None, 0, 2, 2, 2, 0), "Am": (None, 0, 2, 2, 1, 0), "Dm": (None, None, 0, 2, 3, 1), "Em": (0, 2, 2, 0, 0, 0),
+    "C": (_X, 3, 2, 0, 1, 0), "D": (_X, _X, 0, 2, 3, 2), "G": (3, 2, 0, 0, 0, 3), "Dm": (_X, _X, 0, 2, 3, 1),
+    "C7": (_X, 3, 2, 3, 1, 0), "Cmaj7": (_X, 3, 2, 0, 0, 0), "D7": (_X, _X, 0, 2, 1, 2), "Dm7": (_X, _X, 0, 2, 1, 1),
+    "Dmaj7": (_X, _X, 0, 2, 2, 2), "Dsus4": (_X, _X, 0, 2, 3, 3), "Dsus2": (_X, _X, 0, 2, 3, 0), "G7": (3, 2, 0, 0, 0, 1),
+    "D5": (_X, _X, 0, 2, 3, _X),
+    "Gmaj7": (3, 2, 0, 0, 0, 2), "B7": (_X, 2, 1, 2, 0, 2), "Fmaj7": (_X, _X, 3, 2, 1, 0),
+}
+# форми, які можна пересувати по грифу: лади відносно баре (корінь на 6-й струні — форма E, на 5-й — форма A)
+FORMS_E = {
+    "": (0, 2, 2, 1, 0, 0), "m": (0, 2, 2, 0, 0, 0), "7": (0, 2, 0, 1, 0, 0), "m7": (0, 2, 0, 0, 0, 0),
+    "maj7": (0, 2, 1, 1, 0, 0), "sus4": (0, 2, 2, 2, 0, 0), "5": (0, 2, 2, _X, _X, _X), "aug": (0, 3, 2, 1, 1, 0),
+}
+FORMS_A = {
+    "": (_X, 0, 2, 2, 2, 0), "m": (_X, 0, 2, 2, 1, 0), "7": (_X, 0, 2, 0, 2, 0), "m7": (_X, 0, 2, 0, 1, 0),
+    "maj7": (_X, 0, 2, 1, 2, 0), "sus4": (_X, 0, 2, 2, 3, 0), "sus2": (_X, 0, 2, 2, 0, 0), "5": (_X, 0, 2, 2, _X, _X),
+    "dim": (_X, 0, 1, 2, 1, _X), "m7b5": (_X, 0, 1, 0, 1, _X),
 }
 
 
 def chord_shape(name: str) -> tuple[int | None, ...]:
     """Аплікатура акорду в стандартному строї: відкрита або баре (форма E чи A — що нижче на грифі)."""
+    from .chords import simple, split
+
     if name in OPEN_SHAPES:
         return OPEN_SHAPES[name]
-    minor = name.endswith("m")
-    root = NOTE_NAMES.index(name[:-1] if minor else name)
-    fe, fa = (root - 4) % 12 or 12, (root - 9) % 12 or 12
-    if fe <= fa:
-        return (fe, fe + 2, fe + 2, fe + (0 if minor else 1), fe, fe)
-    return (None, fa, fa + 2, fa + 2, fa + (1 if minor else 2), fa)
+    root, suffix = split(name)
+    if suffix not in FORMS_E and suffix not in FORMS_A:  # рідкісний акорд — показуємо його тризвук
+        root, suffix = split(simple(name))
+    options = [(fret, form[suffix]) for fret, form in (((root - 4) % 12, FORMS_E), ((root - 9) % 12, FORMS_A)) if suffix in form]
+    fret, form = min(options, key=lambda o: o[0])
+    return tuple(None if f is None else fret + f for f in form)
 
 
 def _spell(name: str, flats: bool) -> str:
@@ -259,15 +277,16 @@ def _spell(name: str, flats: bool) -> str:
     return flat.get(root, root) + name[2:]
 
 
-def chords_section(chord_list: list[list], beats: list[float], flats: bool, meter: int = BEATS_PER_BAR) -> list[str]:
+def chords_section(chord_list: list[list], beats: list[float], flats: bool, bar: tuple[int, int] = (BEATS_PER_BAR, 0)) -> list[str]:
     """Блок «Простий варіант»: як затискати кожен акорд + акорди по тактах."""
     if not chord_list:
         return []
+    meter, first = bar
     names: list[str] = []
     for c in chord_list:
         if c[2] not in names:
             names.append(c[2])
-    out = [tr("ПРОСТИЙ ВАРІАНТ — АКОРДИ (для початківців: грайте їх рівним боєм, по 4 удари на такт)"),
+    out = [tr("ПРОСТИЙ ВАРІАНТ — АКОРДИ (для початківців: грайте їх рівним боєм, по {n} удари на такт)", n=meter),
            tr("Аплікатури — для звичайного строю (E A D G B E); x — струну не грати."), ""]
     # аплікатури: по 8 акордів у рядку, кожен — стовпчик ладів
     labels = ["e", "B", "G", "D", "A", "E"]
@@ -285,12 +304,12 @@ def chords_section(chord_list: list[list], beats: list[float], flats: bool, mete
         out.append("")
     # акорди по тактах
     if len(beats) > 8:
-        starts = beats[::meter]
+        starts = (beats[:1] if first else []) + beats[first::meter]  # неповний перший такт — затакт
+        beat = (beats[-1] - beats[0]) / (len(beats) - 1)
         bars = []
         for i, a in enumerate(starts):
             b = starts[i + 1] if i + 1 < len(starts) else a + (beats[-1] - beats[-2]) * meter
             seq: list[str] = []
-            beat = (b - a) / meter
             cover: dict[str, float] = {}
             for c in chord_list:
                 ov = min(c[1], b) - max(c[0], a)
@@ -313,25 +332,27 @@ def chords_section(chord_list: list[list], beats: list[float], flats: bool, mete
 
 # ---------------------------------------------------------------- рендер ---
 def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tuning, ...], title: str,
-           mono: bool, chord_list: list[list] | None = None, flats: bool = False) -> str:
+           mono: bool, chord_list: list[list] | None = None, flats: bool = False,
+           bar: tuple[int, int] = (BEATS_PER_BAR, 0)) -> str:
+    per_bar = STEPS_PER_BEAT * bar[0]
     notes = clean_notes(notes, mono)
     tuning = choose_tuning(notes, tunings)
     header = [
         f"{title}",
-        tr("{tuning}. Темп ≈ {bpm} BPM, сітка — шістнадцяті по долях пісні, розмір 4/4.",
-           tuning=tr(tuning.name), bpm=f"{bpm:g}"),
+        tr("{tuning}. Темп ≈ {bpm} BPM, сітка — шістнадцяті по долях пісні, розмір {m}/4.",
+           tuning=tr(tuning.name), m=bar[0], bpm=f"{bpm:g}"),
         tr("Автоматична чернетка: перевіряйте на слух і правте під себе."),
         "",
     ]
     if not mono and chord_list:
-        header += chords_section(chord_list, beats, flats)
+        header += chords_section(chord_list, beats, flats, bar)
     if not notes or bpm <= 0:
         return "\n".join(header + [tr("(нот не знайдено)"), ""])
 
-    grid = to_grid(notes, beat_grid(beats, bpm), mono)
+    grid = to_grid(notes, beat_grid(beats, bpm, bar), mono, per_bar)
     steps = sorted(grid)
     frets = dict(zip(steps, assign_frets([grid[s] for s in steps], tuning)))
-    n_bars = steps[-1] // STEPS_PER_BAR + 1
+    n_bars = steps[-1] // per_bar + 1
     n_strings = len(tuning.strings)
 
     lines = list(header)
@@ -339,17 +360,17 @@ def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tun
         bars = range(first_bar, min(n_bars, first_bar + BARS_PER_LINE))
         rows = [f"{_string_label(tuning.strings[s]):<2}|" for s in reversed(range(n_strings))]
         number_line = " " * 3
-        for bar in bars:
+        for num in bars:
             bar_cells: list[list[str]] = [[] for _ in range(n_strings)]
-            for k in range(STEPS_PER_BAR):
-                col = frets.get(bar * STEPS_PER_BAR + k, {})
+            for k in range(per_bar):
+                col = frets.get(num * per_bar + k, {})
                 # ширина колонки — під найдовший номер ладу в ній; порожня — один символ
                 width = max((len(str(f)) for f in col.values()), default=0) + 1
                 for r, s in enumerate(reversed(range(n_strings))):
                     f = col.get(s)
                     bar_cells[r].append("-" * width if f is None else f"{f}".ljust(width, "-"))
             bar_width = len("".join(bar_cells[0]))
-            number_line += f"{bar + 1:<{bar_width + 1}}"
+            number_line += f"{num + 1:<{bar_width + 1}}"
             for r in range(n_strings):
                 rows[r] += "".join(bar_cells[r]) + "|"
         lines.append(number_line.rstrip())
@@ -362,26 +383,28 @@ def render(notes: list[Note], bpm: float, beats: list[float], tunings: tuple[Tun
 DRUM_ROWS = (("HH", 42), ("SD", 38), ("BD", 36))  # хет, малий, бочка (GM)
 
 
-def render_drums(notes: list[Note], bpm: float, beats: list[float], title: str) -> str:
+def render_drums(notes: list[Note], bpm: float, beats: list[float], title: str,
+                 bar: tuple[int, int] = (BEATS_PER_BAR, 0)) -> str:
     """Ударні текстом, як у барабанних табах: рядок на інструмент, шістнадцяті по долях пісні.
     x — хет, o — удар (малий / бочка), g — тихий «привид» на малому, X / O — акцент."""
+    per_bar = STEPS_PER_BEAT * bar[0]
     header = [
         title,
-        tr("Ударні. Темп ≈ {bpm} BPM, сітка — шістнадцяті по долях пісні, розмір 4/4.", bpm=f"{bpm:g}"),
+        tr("Ударні. Темп ≈ {bpm} BPM, сітка — шістнадцяті по долях пісні, розмір {m}/4.", m=bar[0], bpm=f"{bpm:g}"),
         tr("HH — хай-хет, SD — малий барабан, BD — бочка. x / o — удар, X / O — акцент, g — тихий удар."),
         tr("Тарілки (crash, ride) і томи поки не розпізнаються. Автоматична чернетка: перевіряйте на слух."),
         "",
     ]
     if not notes or bpm <= 0:
         return "\n".join(header + [tr("(нот не знайдено)"), ""])
-    to_step = beat_grid(beats, bpm)
+    to_step = beat_grid(beats, bpm, bar)
     grid: dict[int, dict[int, int]] = {}
     for n in notes:
         cell = grid.setdefault(to_step(n.start), {})
         cell[n.pitch] = max(cell.get(n.pitch, 0), n.velocity)
     first = min(grid)
     if first < 0:  # затакт: такти лишаються цілими
-        shift = math.ceil(-first / STEPS_PER_BAR) * STEPS_PER_BAR
+        shift = math.ceil(-first / per_bar) * per_bar
         grid = {k + shift: v for k, v in grid.items()}
     vels = sorted(v for cell in grid.values() for v in cell.values())
     mid = vels[len(vels) // 2] if vels else 64
@@ -396,19 +419,19 @@ def render_drums(notes: list[Note], bpm: float, beats: list[float], title: str) 
             return "g"
         return "O" if vel >= loud and vel > mid else "o"
 
-    n_bars = max(grid) // STEPS_PER_BAR + 1
-    count = "".join(f"{b + 1}" + "." * (STEPS_PER_BEAT - 1) for b in range(BEATS_PER_BAR))
+    n_bars = max(grid) // per_bar + 1
+    count = "".join(f"{b + 1}" + "." * (STEPS_PER_BEAT - 1) for b in range(bar[0]))
     lines = list(header)
     for first_bar in range(0, n_bars, BARS_PER_LINE):
         bars = range(first_bar, min(n_bars, first_bar + BARS_PER_LINE))
-        number_line = "   " + "".join(f"{bar + 1:<{STEPS_PER_BAR + 1}}" for bar in bars)
+        number_line = "   " + "".join(f"{num + 1:<{per_bar + 1}}" for num in bars)
         count_line = "   " + "".join(count + " " for _ in bars)
         rows = []
         for label, pitch in DRUM_ROWS:
             row = f"{label}|"
-            for bar in bars:
-                for k in range(STEPS_PER_BAR):
-                    vel = grid.get(bar * STEPS_PER_BAR + k, {}).get(pitch)
+            for num in bars:
+                for k in range(per_bar):
+                    vel = grid.get(num * per_bar + k, {}).get(pitch)
                     row += "-" if vel is None else mark(pitch, vel)
                 row += "|"
             rows.append(row)

@@ -32,6 +32,9 @@ const QUALITIES = {
 const curSplit = () => (SPLITS[S.settings?.split] ? S.settings.split : "6");
 const curQuality = () => (QUALITIES[S.settings?.quality] ? S.settings.quality : "good");
 
+const qualityNote = (gpu) => " " + (gpu ? t("На відеокарті різниця в часі — лише секунди.")
+  : t("Без відеокарти «Добре» працює полегшено, щоб не чекати вдвічі-вчетверо довше. «Максимум» — повна якість, але довго."));
+
 /** Вибір «доріжки + якість» (головна й вікно «Розібрати трек»). */
 function splitPickerHtml(prefix, split, quality) {
   const gpu = S.runtime?.info?.cuda && S.settings?.device !== "cpu";
@@ -41,7 +44,7 @@ function splitPickerHtml(prefix, split, quality) {
         <span><b><span class="split-n">${id}</span>${esc(t(m.title))}</b><small>${esc(t(m.desc))}</small></span></label>`).join("")}</div>
     <div id="${prefix}-qbox" ${split === "1" ? "hidden" : ""}><div class="sub-title">${esc(t("Якість"))}</div>
     <div class="seg q-seg" id="${prefix}-quality">${Object.entries(QUALITIES).map(([id, q]) => `<button type="button" data-q="${id}" class="${id === quality ? "on" : ""}">${esc(t(q.title))}</button>`).join("")}</div>
-    <p class="note" id="${prefix}-qnote">${esc(t(QUALITIES[quality].desc))}${gpu ? " " + esc(t("На відеокарті різниця в часі — лише секунди.")) : ""}</p></div>`;
+    <p class="note" id="${prefix}-qnote">${esc(t(QUALITIES[quality].desc))}${esc(qualityNote(gpu))}</p></div>`;
 }
 
 function bindSplitPicker(root, prefix, onChange) {
@@ -52,7 +55,7 @@ function bindSplitPicker(root, prefix, onChange) {
   }));
   $$(`#${prefix}-quality button`, root).forEach((b) => (b.onclick = () => {
     $$(`#${prefix}-quality button`, root).forEach((x) => x.classList.toggle("on", x === b));
-    $(`#${prefix}-qnote`, root).textContent = t(QUALITIES[b.dataset.q].desc) + (gpu ? " " + t("На відеокарті різниця в часі — лише секунди.") : "");
+    $(`#${prefix}-qnote`, root).textContent = t(QUALITIES[b.dataset.q].desc) + qualityNote(gpu);
     onChange({ quality: b.dataset.q });
   }));
 }
@@ -671,7 +674,7 @@ function renderSong() {
         <h1 title="${esc(p.title)}">${esc(p.title)}</h1>
         <div class="meta">
           <span>${icon("clock")}${fmtDur(p.duration)}</span>
-          ${p.bpm ? `<span title="${esc(t("Середній темп пісні. Темп у кожному місці — біля таймера під час відтворення."))}">${icon("metronome")}≈ ${Math.round(p.bpm)} BPM</span>` : ""}
+          ${p.bpm ? `<span title="${esc(t("Середній темп пісні. Темп у кожному місці — біля таймера під час відтворення."))}">${icon("metronome")}${p.steady ? +p.bpm.toFixed(1) : `≈ ${Math.round(p.bpm)}`} BPM${p.meter && p.meter !== 4 ? ` · ${p.meter}/4` : ""}</span>` : ""}
           ${key ? `<span id="m-key" title="${esc(t("Тональність (оцінка, певність {p}%)", { p: Math.round((p.key.confidence || 0) * 100) }))}">${icon("key")}<b>${esc(key)}</b></span>` : ""}
           <span title="${esc(t("Як розібрано"))}: ${esc(splitLabel(p))}${p.split?.shifts > 1 ? ` (${esc(t("{n} проходи", { n: p.split.shifts }))})` : ""}">${icon("sliders")}${p.split?.stems === "1" ? esc(t("Без поділу")) : `${esc(t("Інструментів: {n}", { n: p.stems.length - absentStems(p).length }))} · ${esc(t(QUALITIES[(p.split || {}).quality || (p.model === "htdemucs" ? "fast" : "good")].title))}`}</span>
           <span>${icon("cpu")}${p.device === "cuda" ? "GPU" : "CPU"} · ${t("{n} с", { n: Math.round(Object.values(p.timings || {}).reduce((a, b) => a + b, 0)) })}</span>
@@ -699,6 +702,7 @@ function renderSong() {
       </div>
       <div class="tgroup">
         <button class="tbtn" id="t-loop" title="${esc(t("Цикл (L). Протягніть мишею по хвилі, щоб виділити фрагмент"))}">${icon("loop")}<span id="t-loop-label">${esc(t("Цикл"))}</span></button>
+        <button class="tbtn sq" id="t-trainer" title="${esc(t("Тренажер: щоразу трохи швидше"))}">${icon("sparkle")}</button>
         <button class="tbtn" id="t-loop-clear" title="${esc(t("Прибрати цикл"))}" hidden>${icon("x")}</button>
       </div>
       <div class="tgroup pitch" title="${esc(t("Зміна тону без зміни темпу, у півтонах ([ і ])"))}">
@@ -719,6 +723,8 @@ function renderSong() {
       </div>
     </div>
 
+    ${(p.analysis || 1) < 2 && p.original ? `<div class="tip-bar">${icon("lightbulb")}<span>${esc(t("Цю пісню розібрано старішою версією. Темп і акорди тепер визначаються точніше — можна перерахувати, доріжки не зміняться."))}</span>
+      <button class="btn sm primary" id="a-recount">${icon("refresh")}${esc(t("Перерахувати"))}</button></div>` : ""}
     <div class="edit-bar" id="edit-bar">
       <span class="eb-title">${icon("scissors")}${esc(t("Редагування"))}</span>
       <button class="ebtn" id="ed-snap" title="${esc(t("Прив'язка виділення до долей пісні. Вимкніть, щоб виділяти вільно."))}">${icon("magnet")}${esc(t("До долей"))}</button>
@@ -808,7 +814,7 @@ function filesSection(data) {
         : `<p class="note">${esc(p.stems.some((s) => s.id === "guitar") ? t("Табів ще немає — можна створити зараз, без повторного розбору.") : t("Таби для баса можна створити зараз. Гітарні — лише в режимі «Усі інструменти» (тут гітара в «Іншому»)."))}</p>
            ${p.stems.some((s) => ["bass", "guitar", "drums"].includes(s.id) && s.present !== false) ? `<button class="btn sm primary extra-btn" data-extra="tabs">${icon("tab")}${esc(t("Створити таби"))}</button>` : ""}`}
       ${tabs.length && midi.some((m) => m.stem === "drums") && !tabs.some((tb) => tb.stem === "drums") ? `<button class="btn sm extra-btn" data-extra="tabs">${icon("tab")}${esc(t("Додати таби ударних"))}</button>` : ""}
-      ${tabs.length && midi.length && (p.tabs_version || 1) < 2 ? `<div class="file-row"><div class="fn">${esc(t("Є новий, зручніший варіант табів"))}<small>${esc(t("акорди для початківців + ноти без стрибків по грифу"))}</small></div>
+      ${tabs.length && midi.length && (p.tabs_version || 1) < 3 ? `<div class="file-row"><div class="fn">${esc(t("Є новий, зручніший варіант табів"))}<small>${esc(t("акорди для початківців + ноти без стрибків по грифу"))}</small></div>
         <button class="btn sm primary" id="a-tabs-upd">${icon("refresh")}${esc(t("Оновити таби"))}</button></div>` : ""}</div>`}
     ${p.reaper ? `<div class="card"><h2>${icon("daw")} REAPER</h2>
       <div class="file-row"><i style="background:#8b6cff"></i><div class="fn">${esc(p.reaper)}<small>${esc(t("{n} доріжок", { n: p.stems.filter((s) => s.present !== false).length }))}${midi.length ? ` + ${midi.length} MIDI` : ""}${p.bpm ? `, ${esc(t("темп"))} ${p.bpm}` : ""}</small></div>
@@ -827,8 +833,8 @@ function bindSong(player, data, lanes) {
   let prefsTimer = 0;
   const savePrefs = () => { clearTimeout(prefsTimer); prefsTimer = setTimeout(() => api("save_song_prefs", data.id, prefs).then((r) => { p.prefs = r; }).catch(() => {}), 700); };
   let sheetUi = null;
-  // розмір такту: що обрав користувач, інакше — визначений за зміною акордів (3/4 чи 4/4)
-  const guess = prefs.meter ? null : guessMeter(p.beats, p.chords);
+  // розмір такту: що обрав користувач, інакше — визначений рушієм, а в старих піснях — за зміною акордів
+  const guess = prefs.meter ? null : p.meter ? { meter: p.meter, downbeat: p.downbeat || 0 } : guessMeter(p.beats, p.chords);
   const metro = (S.metro = new Metronome(player, p.beats, {
     ...(S.settings.metronome || {}), meter: prefs.meter || guess?.meter || 4,
     downbeat: prefs.downbeat != null ? prefs.downbeat : guess?.downbeat || 0, nudge: prefs.nudge || 0,
@@ -1217,6 +1223,40 @@ function bindSong(player, data, lanes) {
   }
   setSpeed(1);
 
+  // тренажер: цикл щоразу трохи швидше — від повільного до потрібного темпу
+  const trainer = (S.trainer = { from: 60, to: 100, step: 5, every: 2, ...(S.trainer || {}), on: false, count: 0 });
+  const trainerUi = () => $("#t-trainer").classList.toggle("on", trainer.on);
+  player.onLoop = () => {
+    if (!trainer.on || ++trainer.count % trainer.every) return;
+    const next = Math.min(trainer.to, Math.round(+speed.value * 100) + trainer.step);
+    setSpeed(next / 100);
+    if (next >= trainer.to) { trainer.on = false; trainerUi(); toast(t("Тренажер: темп {p}% досягнуто", { p: next }), "", "ok", null, 4000); }
+  };
+  $("#t-trainer").onclick = (e) => {
+    e.stopPropagation();
+    if (trainer.on) { trainer.on = false; trainerUi(); return; }
+    openMenu($("#t-trainer"), (menu) => {
+      menu.classList.add("metro-menu");
+      const num = (k, label, min, max, st, unit) => `<div class="row"><label>${esc(label)}</label><input type="number" data-n="${k}" min="${min}" max="${max}" step="${st}" value="${trainer[k]}"> ${esc(unit)}</div>`;
+      menu.innerHTML = `<div class="sub">${esc(t("Тренажер складного місця"))}</div>
+        <p class="hint">${esc(t("Виділіть фрагмент мишею на хвилі. Він гратиме по колу й сам поступово пришвидшуватиметься."))}</p>
+        ${num("from", t("Почати з"), 40, 150, 5, "%")}${num("to", t("Дійти до"), 40, 150, 5, "%")}
+        ${num("step", t("Додавати"), 1, 25, 1, "%")}${num("every", t("Кожні"), 1, 16, 1, t("повт."))}
+        <div class="row"><button class="btn primary sm" id="tr-go">${icon("play")}${esc(t("Почати"))}</button></div>`;
+      $$("[data-n]", menu).forEach((i) => (i.onchange = () => { trainer[i.dataset.n] = Math.max(+i.min, Math.min(+i.max, Math.round(+i.value) || +i.min)); i.value = trainer[i.dataset.n]; }));
+      $("#tr-go", menu).onclick = () => {
+        closeMenu();
+        if (!player.loop.on) $("#t-loop").click(); // нічого не виділено — цикл на 4 такти від поточного місця
+        trainer.on = true; trainer.count = 0;
+        trainer.to = Math.max(trainer.to, trainer.from);
+        setSpeed(trainer.from / 100);
+        trainerUi();
+        player.seek(player.loop.a);
+        if (!player.playing) player.play();
+      };
+    });
+  };
+
   const master = $("#t-master");
   setRangeFill(master);
   master.oninput = () => {
@@ -1225,7 +1265,7 @@ function bindSong(player, data, lanes) {
   };
 
   // --- акорди й текст ---
-  sheetUi = bindSheet(player, data, metro);
+  sheetUi = bindSheet(player, data, metro, prefs, savePrefs);
 
   // --- тон ---
   const setPitch = (v) => {
@@ -1338,6 +1378,8 @@ function metroMenu(metro, p, prefs, apply) {
       <div class="row"><label>${esc(t("Відлік перед стартом"))}</label>${seg("countIn", [[0, t("немає")], [1, t("1 такт")], [2, t("2 такти")]], o.countIn)}</div>
       <div class="sub">${esc(t("Темп"))}</div>
       <div class="row">${seg("mode", [["song", t("За піснею")], ["steady", t("Рівний")]], o.mode)}</div>
+      ${hasBeats ? `<div class="row"><label>${esc(t("Темп пісні"))}</label><button class="btn sm" data-scale="0.5" title="${esc(t("Програма почула темп удвічі швидшим, ніж треба"))}">÷2</button>
+        <span class="mono">${Math.round(p.bpm)}</span><button class="btn sm" data-scale="2" title="${esc(t("Програма почула темп удвічі повільнішим, ніж треба"))}">×2</button></div>` : ""}
       <div class="row" id="mm-steady" ${o.mode === "steady" ? "" : "hidden"}>
         <label>BPM</label><input type="number" id="mm-bpm" min="20" max="300" step="0.5" value="${o.bpm}">
         <button class="btn sm" id="mm-tap" title="${esc(t("Натискайте в такт музиці"))}">${esc(t("Тап"))}</button>
@@ -1364,6 +1406,12 @@ function metroMenu(metro, p, prefs, apply) {
       }
       if (k === "sound") metro.play(metro.ctx.currentTime + 0.02, 0);
       apply();
+    }));
+    $$("[data-scale]", menu).forEach((b) => (b.onclick = async () => {
+      closeMenu();
+      const r = await api("sheet_make", S.song.id, null, null, false, null, true, false, +b.dataset.scale).catch((err) => ({ error: err.message }));
+      if (r.error) toast(t("Не вдалося"), r.error, "err");
+      else toast(t("Змінюю темп пісні…"), "", "", null, 3000);
     }));
     const vol = $("#mm-vol", menu);
     setRangeFill(vol);
@@ -1880,7 +1928,7 @@ async function poll() {
         const tm = S.player?.time() || 0;
         await openSong(ev.song_id);
         S.player?.seek(tm);
-        toast(t("Акорди й текст готові"), "", "ok", null, 3000);
+        toast(t("Готово"), "", "ok", null, 3000);
       }
     } else if (ev.type === "extras_progress") {
       const b = S.view === "song" && S.song?.id === ev.song_id ? $(`[data-extra="${S.extrasBtn}"]`) : null;

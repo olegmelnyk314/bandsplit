@@ -16,7 +16,7 @@ function chordIndexAt(list, t) {
 function chordColor(label, alpha = 1) {
   const c = parseChord(label);
   if (!c) return `rgba(150,150,160,${alpha})`;
-  const minor = c.suffix.startsWith("m");
+  const minor = /^(m(?!aj)|dim)/.test(c.suffix);
   return `hsla(${ROOT_HUES[c.root]}, ${minor ? 45 : 70}%, ${minor ? 52 : 60}%, ${alpha})`;
 }
 
@@ -45,6 +45,7 @@ function chordRowHtml(p) {
   return `<div class="chord-row" id="chord-row">
     <div class="ctl"><div class="name">${esc(t("Акорди"))}</div>
       ${p.chords?.length ? `<div class="chord-now"><b id="chord-cur">–</b><span id="chord-next"></span></div>`
+        + `<button class="tbtn sq" id="chord-set" title="${esc(t("Акорди: прості чи повні, каподастр, перерахунок"))}">${icon("settings")}</button>`
         : `<button class="btn sm" id="a-chords">${icon("sparkle")}${esc(t("Розпізнати"))}</button>`}</div>
     <div class="chord-lane" id="chord-lane"><canvas></canvas></div>
   </div>`;
@@ -68,6 +69,7 @@ function sheetCardHtml(p) {
       </div>
     </div>
     <div class="sheet-prog" id="sheet-prog" hidden><span id="sheet-prog-text"></span><div class="bar"><i id="sheet-prog-bar"></i></div></div>
+    <div class="shapes" id="sheet-shapes" hidden></div>
     <div class="sheet-body" id="sheet-body"><p class="note">${esc(t("Завантаження…"))}</p></div>
   </div>`;
 }
@@ -143,11 +145,36 @@ function sheetLinesHtml(sheet, semi, flats) {
 }
 
 /** Підключає доріжку акордів і лист до плеєра. Повертає update(t) для щокадрового оновлення. */
-function bindSheet(player, data, metro) {
+function bindSheet(player, data, metro, prefs, savePrefs) {
   const p = data.project;
-  const list = p.chords || [];
   const lane = $("#chord-lane canvas");
-  let semi = player.semitones, flats = songFlats(p.key, semi), cur = -2, sheet = null, activeEl = null;
+  let list = [], semi = 0, flats = false, cur = -2, sheet = null, activeEl = null;
+  const simple = () => !!S.settings.simple_chords;
+  const show = (c) => (simple() ? simpleChord(c, p.key) : c);
+  // з каподастром на N-му ладу беремо аплікатури на N півтонів нижче, ніж звучить
+  const retune = () => {
+    semi = player.semitones - (prefs.capo || 0);
+    flats = songFlats(p.key, semi);
+    list = [];
+    for (const [a, b, c] of p.chords || []) {
+      const name = show(c), last = list[list.length - 1];
+      if (last && last[2] === name && a - last[1] < 0.05) last[1] = b; else list.push([a, b, name]);
+    }
+  };
+  retune();
+  const weights = () => {
+    const w = {};
+    for (const [a, b, c] of list) if (c !== "N") w[c] = (w[c] || 0) + b - a;
+    return w;
+  };
+  const renderShapes = () => {
+    const box = $("#sheet-shapes");
+    if (!box) return;
+    const top = Object.entries(weights()).sort((a, b) => b[1] - a[1]).slice(0, 12);
+    box.hidden = !top.length;
+    box.innerHTML = top.map(([c]) => `<div class="shape" data-c="${esc(c)}"><b style="color:${chordColor(c)}">${esc(chordName(c, semi, flats))}</b>${shapeSvg(chordName(c, semi))}</div>`).join("")
+      + (prefs.capo ? `<span class="badge">${esc(t("Каподастр: {n} лад", { n: prefs.capo }))}</span>` : "");
+  };
 
   const drawLane = () => lane && drawChordLane(lane, list, p.duration, semi, flats, cur, S.zoomView?.id === data.id ? S.zoomView : null);
   const renderBody = () => {
@@ -155,10 +182,11 @@ function bindSheet(player, data, metro) {
     if (!body) return;
     activeEl = null;
     if (sheet && sheet.lines) {
-      body.innerHTML = sheetLinesHtml(sheet, semi, flats) +
+      const lines = sheet.lines.map((ln) => ({ ...ln, chords: (ln.chords || []).map((m) => ({ ...m, c: show(m.c) })) }));
+      body.innerHTML = sheetLinesHtml({ ...sheet, lines }, semi, flats) +
         (sheet.synced ? "" : `<p class="note">${esc(t("Цей текст без часу рядків — акорди над словами не розставлено."))}</p>`);
     } else {
-      body.innerHTML = barsSheet(p, semi, flats, metro.o.meter, metro.o.downbeat) +
+      body.innerHTML = barsSheet({ ...p, chords: list }, semi, flats, metro.o.meter, metro.o.downbeat) +
         `<p class="note">${esc(list.length ? t("Знайдіть текст пісні — акорди стануть над словами.") : "")}</p>`;
     }
     $$("[data-t]", body).forEach((el) => (el.onclick = () => player.seek(+el.dataset.t)));
@@ -176,7 +204,9 @@ function bindSheet(player, data, metro) {
     fetch(data.media + p.sheet).then((r) => r.json()).then((s) => { sheet = s; renderBody(); showSource(); }).catch(() => renderBody());
   } else renderBody();
 
-  S.onPitch = (v) => { semi = v; flats = songFlats(p.key, v); drawLane(); renderBody(); update(player.time(), true); };
+  const refresh = () => { retune(); cur = -2; renderBody(); renderShapes(); update(player.time(), true); };
+  S.onPitch = refresh;
+  renderShapes();
   S.onMeter = () => { if (!sheet) renderBody(); };
 
   const run = async (args, msg) => {
@@ -184,6 +214,33 @@ function bindSheet(player, data, metro) {
     if (r.error) toast(t("Не вдалося"), r.error, "err");
     else if (r.started) toast(msg, args[3] ? "" : t("Це займе до хвилини."), "", null, 4000);
   };
+  const recount = () => run([null, null, true, null, true, true], t("Визначаю темп і акорди наново…"));
+  $("#a-recount")?.addEventListener("click", (e) => { e.currentTarget.disabled = true; recount(); });
+  $("#chord-set") && ($("#chord-set").onclick = (e) => { e.stopPropagation(); chordMenu(); });
+  function chordMenu() {
+    openMenu($("#chord-set"), (menu) => {
+      menu.classList.add("metro-menu", "chord-menu");
+      const best = bestCapo(Object.fromEntries(Object.entries(weights()).map(([c, w]) => [chordName(c, player.semitones), w])));
+      const seg = (k, opts, v) => `<div class="seg" data-k="${k}">${opts.map(([x, l]) => `<button data-v="${x}" class="${x === v ? "on" : ""}">${esc(l)}</button>`).join("")}</div>`;
+      menu.innerHTML = `<div class="sub">${esc(t("Назви акордів"))}</div>
+        <div class="row">${seg("simple", [[0, t("Повні: Am7, D5")], [1, t("Прості: Am, D")]], simple() ? 1 : 0)}</div>
+        <p class="hint">${esc(t("D5 — пауер-акорд: лише корінь і квінта, без мажору чи мінору. «Прості» покажуть звичайний акорд за тональністю пісні."))}</p>
+        <div class="sub">${esc(t("Каподастр"))}</div>
+        <div class="row">${seg("capo", [0, 1, 2, 3, 4, 5, 6, 7].map((n) => [n, n ? String(n) : t("без")]), prefs.capo || 0)}</div>
+        <p class="hint">${esc(best.share < 0.05 ? t("Акорди показуються так, як їх брати з каподастром на цьому ладу.")
+          : best.capo ? t("Порада: з каподастром на {n} ладу {p}% пісні грається без баре.", { n: best.capo, p: Math.round(best.share * 100) })
+          : t("Порада: каподастр не потрібен — без нього найзручніше."))}</p>
+        <button class="mi" id="ch-recount">${icon("refresh")}${esc(t("Визначити темп і акорди наново"))}</button>`;
+      $$(".seg button", menu).forEach((b) => (b.onclick = (e) => {
+        e.stopPropagation();
+        $$("button", b.parentElement).forEach((x) => x.classList.toggle("on", x === b));
+        if (b.parentElement.dataset.k === "capo") { prefs.capo = +b.dataset.v; savePrefs(); }
+        else { S.settings.simple_chords = b.dataset.v === "1"; api("save_settings", { simple_chords: S.settings.simple_chords }).catch(() => {}); }
+        refresh();
+      }));
+      $("#ch-recount", menu).onclick = () => { closeMenu(); recount(); };
+    });
+  }
   $("#a-chords")?.addEventListener("click", () => run([null, null, true], t("Розпізнаю акорди…")));
   const asr = () => asrDialog(data, (lang) => run([null, null, false, lang], t("Розпізнаю слова…")));
   $("#sh-find").onclick = () => lyricsSearch(data, (id) => run([id, null, false], t("Розставляю акорди над текстом…")), asr);
@@ -214,6 +271,7 @@ function bindSheet(player, data, metro) {
         const nx = list[i + 1] || (i < 0 ? list.find((c) => c[0] > lt) : null);
         nextEl.textContent = nx ? `→ ${chordName(nx[2], semi, flats)}` : "";
       }
+      $$("#sheet-shapes .shape").forEach((el) => el.classList.toggle("now", i >= 0 && el.dataset.c === list[i][2]));
     }
     // підсвітка рядка / такту і прокрутка листа
     const body = $("#sheet-body");
@@ -307,6 +365,7 @@ function sheetProgress(ev) {
     asr_model: t("Завантажую модель розпізнавання (один раз)…"),
     asr_vocals: t("Виділяю голос із треку…"),
     asr: t("Розпізнаю слова…"),
+    analysis: t("Визначаю темп…"),
     chords: t("Розпізнаю акорди…"),
     lyrics: t("Розставляю акорди над текстом…"),
   };

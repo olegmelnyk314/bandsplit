@@ -208,6 +208,8 @@ class SongDataTests(unittest.TestCase):
         self.assertEqual(library.clean_prefs({"pitch": -12})["pitch"], -12)
 
     def test_chords_validated(self):
+        c = library.clean_chords([[0, 1, n] for n in ("D5", "F#m7b5", "Cmaj7", "Gsus4", "H", "C5x")])
+        self.assertEqual([x[2] for x in c], ["D5", "F#m7b5", "Cmaj7", "Gsus4"])
         c = library.clean_chords([[0, 1, "Am"], [1, 2, "<script>"], [2, 1, "C"], [3, 4, "F#m"], "x"])
         self.assertEqual(c, [[0, 1, "Am"], [3, 4, "F#m"]])
 

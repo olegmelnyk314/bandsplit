@@ -191,6 +191,44 @@ class ChordsAndSheetTests(unittest.TestCase):
         self.assertIn("Am", text)
         self.assertIn("| Am      | F       |", text)
 
+    def test_shapes_for_every_kind(self):
+        from bandsplit_engine import chords, tabs
+
+        self.assertEqual(tabs.chord_shape("E7"), (0, 2, 0, 1, 0, 0))
+        self.assertEqual(tabs.chord_shape("F#m7"), (2, 4, 2, 2, 2, 2))
+        self.assertEqual(tabs.chord_shape("G5"), (3, 5, 5, None, None, None))
+        strings = (40, 45, 50, 55, 59, 64)
+        for root in range(12):
+            for kind, (tones, _) in chords.KINDS.items():
+                name = chords.NAMES[root] + kind
+                played = {(o + f - root) % 12 for o, f in zip(strings, tabs.chord_shape(name)) if f is not None}
+                if kind == "m7b5" or kind in tabs.FORMS_E or kind in tabs.FORMS_A:
+                    self.assertLessEqual(played, set(tones), name)  # жодної чужої ноти
+                    self.assertIn(0, played, name)
+
+    def test_simple_names(self):
+        from bandsplit_engine import chords
+
+        key = {"tonic": 2, "mode": "minor"}
+        got = [chords.simple(c, key) for c in ("Am7", "Cmaj7", "G7", "Bdim", "D5", "C5", "F#m7b5")]
+        self.assertEqual(got, ["Am", "C", "G", "Bm", "Dm", "C", "F#m"])
+        self.assertIn((4, "7"), chords.diatonic({"tonic": 9, "mode": "minor"}))  # E7 у ля мінорі
+
+    def test_power_chords(self):
+        """Корінь + квінта без терції — «5», а не вигаданий мажор чи мінор."""
+        import numpy as np
+
+        from bandsplit_engine import chords
+
+        sr, rng = 22050, np.random.default_rng(1)
+        t = np.arange(sr * 2) / sr
+        part = lambda notes: sum(np.sin(2 * np.pi * 440 * 2 ** ((n - 69) / 12) * t) for n in notes) * 0.15  # noqa: E731
+        y = np.concatenate([part(n) for n in ([50, 57, 62], [48, 55, 60], [50, 53, 57], [48, 52, 55])]) + rng.normal(0, 1e-3, sr * 8)
+        bounds = np.arange(0, 9, 2.0)
+        got = chords._check_thirds(["D", "C", "Dm", "C"], y, lambda x: x.astype(np.float32), bounds, {"tonic": 2, "mode": "minor"})
+        self.assertEqual(got[0][-1], "5")
+        self.assertEqual(got[2], "Dm")
+
     def test_recognized_words_to_lines(self):
         import numpy as np
 
@@ -223,6 +261,106 @@ class ChordsAndSheetTests(unittest.TestCase):
         self.assertIn(f["pos"], (8, 12))  # на початку слова «три» чи «чотири», не посеред слова
         text = sheet.to_text("T", [{"t": 10, "e": 14, "text": "раз два три чотири", "chords": marks}])
         self.assertIn("Am", text.splitlines()[2])
+
+
+class RhythmTests(unittest.TestCase):
+    @staticmethod
+    def _logits(times, n, first=0, meter=4, jitter=0.0):
+        import numpy as np
+
+        rng = np.random.default_rng(0)
+        beat, down = np.full(n, -8.0), np.full(n, -8.0)
+        for i, x in enumerate(times):
+            f = (x + rng.normal(0, jitter)) * 50
+            for k in (int(f), int(f) + 1):
+                beat[k] = 6 * (1 - abs(k - f)) + 1
+                if i % meter == first:
+                    down[k] = 4
+        return beat, down
+
+    def test_steady_song_gets_exact_tempo(self):
+        import numpy as np
+
+        from bandsplit_engine import beats
+
+        for bpm in (97, 128, 165):
+            times = np.arange(0.4, 60, 60 / bpm)
+            r = beats.from_logits(*self._logits(times, 3010, first=2), 60.2)
+            self.assertEqual(r["bpm"], bpm)
+            self.assertTrue(r["steady"])
+            self.assertEqual((r["meter"], r["downbeat"]), (4, 2))
+            self.assertLess(abs(r["beats"][10] - times[10]), 0.012)
+
+    def test_waltz(self):
+        import numpy as np
+
+        from bandsplit_engine import beats
+
+        r = beats.from_logits(*self._logits(np.arange(0.3, 60, 0.5), 3010, first=1, meter=3), 60.2)
+        self.assertEqual((r["meter"], r["downbeat"]), (3, 1))
+
+    def test_live_tempo_followed(self):
+        import numpy as np
+
+        from bandsplit_engine import beats
+
+        times, x = [], 0.5
+        while x < 58:
+            times.append(x)
+            x += 60 / (100 + x / 3)  # розганяється від 100 до 120
+        r = beats.from_logits(*self._logits(times, 3010), 60.2)
+        self.assertFalse(r["steady"])
+        self.assertLess(max(min(abs(b - x) for x in times) for b in r["beats"]), 0.03)
+
+    def test_silence(self):
+        import numpy as np
+
+        from bandsplit_engine import beats
+
+        self.assertEqual(beats.from_logits(np.full(1000, -9.0), np.full(1000, -9.0), 20.0)["beats"], [])
+
+    def test_networks_load_and_run(self):
+        import numpy as np
+
+        from bandsplit_engine import neural
+
+        y = np.random.default_rng(0).normal(0, 0.1, 22050 * 4).astype(np.float32)
+        beat, down = neural.beat_logits(y)
+        self.assertEqual(beat.shape, down.shape)
+        self.assertTrue(np.isfinite(beat).all())
+        times, lp = neural.chord_log_probs(y)
+        self.assertEqual(lp.shape, (len(times), 170))
+        self.assertTrue(np.isfinite(lp).all())
+
+    def test_double_and_half_tempo(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        import numpy as np
+
+        from bandsplit_engine import audio, sheet
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            audio.write_wav(d / "original.flac", np.zeros((2, 44100 * 8), dtype=np.float32), 44100)
+            p = {"original": "original.flac", "beats": [0.5 + i * 0.5 for i in range(14)], "bpm": 120.0, "meter": 4,
+                 "downbeat": 1, "prefs": {"meter": 4, "downbeat": 2, "bpm": 99}}
+            before = json.loads(json.dumps(p["beats"]))
+            sheet.scale_tempo(d, p, 2)
+            self.assertEqual((p["bpm"], len(p["beats"]), p["downbeat"]), (240.0, 27, 0))  # перша доля (№2) → №4
+            self.assertIsNone(p["prefs"]["downbeat"])
+            sheet.scale_tempo(d, p, 0.5)
+            self.assertEqual((p["bpm"], p["beats"]), (120.0, before))
+            self.assertTrue((d / "click.flac").is_file())
+
+    def test_light_plan_only_on_cpu(self):
+        from bandsplit_engine import separate
+
+        self.assertEqual(separate.light_plan("htdemucs_ft", "good", "cpu")["model_name"], "htdemucs")
+        self.assertFalse(separate.light_plan("htdemucs_6s", "good", "cpu")["refine_bass"])
+        self.assertNotIn("refine_bass", separate.light_plan("htdemucs_6s", "max", "cpu"))
+        self.assertEqual(separate.light_plan("htdemucs_ft", "good", "cuda"), {"model_name": "htdemucs_ft", "overlap": 0.25})
 
 
 class MixRangeTests(unittest.TestCase):

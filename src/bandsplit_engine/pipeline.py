@@ -104,6 +104,9 @@ def run_job(job: dict) -> None:
         stages.append("reaper")
     stages.append("finish")
     device = "cpu" if single else separate.pick_device(job.get("device", "auto"))
+    plan = separate.light_plan(model_name, job.get("quality", "good"), device)
+    plan.setdefault("refine_bass", bool(job.get("refine_bass", True)))
+    model_name = plan.pop("model_name")
     if device == "cuda":
         WEIGHTS.update(separate=25, save=7, analysis=15, melody_midi=35)
     prog = Progress(stages)
@@ -127,7 +130,7 @@ def run_job(job: dict) -> None:
             on_status=lambda s: emit("progress", stage="separate", pct=0, overall=prog.offsets["separate"], detail=s),
             shifts=int(job.get("shifts", 1)),
             cpu_fallback=job.get("device", "auto") == "auto",
-            refine_bass=bool(job.get("refine_bass", True)),
+            **plan,
         )
     if job.get("two_stems"):  # «Голос і музика»: усе, крім вокалу, — одна доріжка-мінусовка
         music = sum(v for k, v in stems.items() if k != "vocals")
@@ -168,18 +171,20 @@ def run_job(job: dict) -> None:
 
     # 4. Аналіз
     bpm, beats = 0.0, []
+    mix22, low = None, {}  # моно 22 кГц: потрібне і для темпу, і для тональності, і для акордів — рахуємо раз
     if "analysis" in stages:
         prog.start("analysis")
-        rhythm_src = stems.get("drums")
-        if rhythm_src is None or float(np.abs(rhythm_src).max()) < 0.02:
-            rhythm_src = mix
-        bpm, beats = analysis.tempo_and_beats(analysis.to_mono(rhythm_src, sr))
-        prog.update(50, force=True)
-        harmonic = sum(v for k, v in stems.items() if k not in ("drums",))
-        project["key"] = analysis.estimate_key(analysis.to_mono(harmonic, sr))
-        project["bpm"], project["beats"] = bpm, beats
+        mix22 = analysis.to_mono(mix, sr)
+        low = {k: analysis.to_mono(v, sr) for k, v in stems.items() if present[k]["present"] and not single}
+        prog.update(30, force=True)
+        info = analysis.rhythm(mix22, low.get("drums"), device)
+        bpm, beats = info["bpm"], info["beats"]
+        prog.update(60, force=True)
+        tonal = [v for k, v in low.items() if k != "drums"]
+        project["key"] = analysis.estimate_key(sum(tonal) if tonal else mix22)
+        analysis.store_rhythm(project, info)
         if beats:
-            click = analysis.click_track(beats, mix.shape[1], sr, bpm)
+            click = analysis.click_track(beats, mix.shape[1], sr, info["meter"], info["downbeat"])
             audio.write_wav(song_dir / "click.flac", click, sr)  # FLAC: тиша стискається майже в нуль
             peaks["click"] = audio.peaks(click)
             project["click"] = "click.flac"
@@ -190,11 +195,10 @@ def run_job(job: dict) -> None:
         prog.start("chords")
         from . import chords
 
-        harm = [analysis.to_mono(v, sr, sr) for k, v in stems.items() if k not in ("vocals", "drums") and present[k]["present"]]
-        if harm:
-            n = min(len(h) for h in harm)
-            bass_mono = analysis.to_mono(stems["bass"], sr, sr) if "bass" in stems and present["bass"]["present"] else None
-            project["chords"] = chords.detect(sum(h[:n] for h in harm), bass_mono, sr, beats, duration, project["key"])
+        harm = [v for k, v in low.items() if k not in ("vocals", "drums")]
+        if harm or single:
+            project["chords"] = chords.detect(sum(harm) if harm else mix22, low.get("bass"), analysis.ANALYSIS_SR, beats, duration,
+                                              project["key"], mix22 if harm else None, analysis.bar_of(project))
             log(f"Акордів: {len(project['chords'])}")
 
     midi_notes: dict[str, list[Note]] = {}
@@ -238,7 +242,7 @@ def run_job(job: dict) -> None:
             if name not in midi_notes:
                 continue
             text = tabs.render(midi_notes[name], tab_bpm, beats, tunings, f"{project['title']} — {_title(name)}", mono,
-                               project.get("chords"), chords.uses_flats(project.get("key")))
+                               project.get("chords"), chords.uses_flats(project.get("key")), analysis.bar_of(project))
             rel = f"tabs/{name}.txt"
             (song_dir / "tabs").mkdir(exist_ok=True)
             (song_dir / rel).write_text(text, encoding="utf-8-sig")
@@ -247,7 +251,8 @@ def run_job(job: dict) -> None:
         if "drums" in midi_notes:
             (song_dir / "tabs").mkdir(exist_ok=True)
             (song_dir / "tabs/drums.txt").write_text(
-                tabs.render_drums(midi_notes["drums"], tab_bpm, beats, f"{project['title']} — {_title('drums')}"),
+                tabs.render_drums(midi_notes["drums"], tab_bpm, beats, f"{project['title']} — {_title('drums')}",
+                                  analysis.bar_of(project)),
                 encoding="utf-8-sig")
             project["tabs"].append({"stem": "drums", "file": "tabs/drums.txt"})
 
@@ -268,7 +273,8 @@ def run_job(job: dict) -> None:
         ]
         rpp_name = _safe_name(project["title"]) + ".rpp"
         (song_dir / rpp_name).write_text(
-            reaper.build_project(project["title"], bpm, duration, audio_tracks, midi_tracks), encoding="utf-8"
+            reaper.build_project(project["title"], bpm, duration, audio_tracks, midi_tracks,
+                                 analysis.bar_of(project)[0]), encoding="utf-8"
         )
         project["reaper"] = rpp_name
 

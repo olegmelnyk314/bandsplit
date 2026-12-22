@@ -23,6 +23,7 @@ $engineSrc = "build\engine_src"
 if (Test-Path $engineSrc) { Remove-Item $engineSrc -Recurse -Force }
 New-Item -ItemType Directory -Force $engineSrc | Out-Null
 Copy-Item "src\bandsplit_engine\*.py" $engineSrc
+Copy-Item "src\bandsplit_engine\weights" $engineSrc -Recurse
 
 $version = (& .venv\Scripts\python.exe -c "import sys; sys.path.insert(0, 'src'); import bandsplit; print(bandsplit.__version__)").Trim()
 & .venv\Scripts\python.exe tools\version_info.py | Out-Null

@@ -71,8 +71,74 @@ def harmonic_parts(song_dir: Path, project: dict) -> tuple[np.ndarray, np.ndarra
 
 def compute_chords(song_dir: Path, project: dict) -> list[list]:
     harmonic, bass, sr = harmonic_parts(song_dir, project)
-    return chords.detect(harmonic, bass, sr, project.get("beats") or [], float(project.get("duration") or len(harmonic) / sr),
-                         project.get("key"))
+    from . import analysis
+
+    y = analysis.to_mono(harmonic, sr)
+    parts = {s.get("id") for s in project.get("stems", [])}
+    mix = None
+    if parts != {"mix"} and (song_dir / project.get("original", "-")).is_file():  # мережі потрібен повний мікс
+        mix = analysis.to_mono(audio.read_wav(song_dir / project["original"])[0], sr)
+    return chords.detect(y, None if bass is None else analysis.to_mono(bass, sr), analysis.ANALYSIS_SR, project.get("beats") or [],
+                         float(project.get("duration") or len(harmonic) / sr), project.get("key"), mix, analysis.bar_of(project))
+
+
+def _write_click(song_dir: Path, project: dict, length: int, sr: int) -> None:
+    from . import analysis
+
+    if project.get("beats"):
+        meter, first = analysis.bar_of(project)
+        audio.write_wav(song_dir / "click.flac", analysis.click_track(project["beats"], length, sr, meter, first), sr)
+        project["click"] = "click.flac"
+
+
+def recompute_rhythm(song_dir: Path, project: dict) -> None:
+    """Темп, долі, такт і тональність наново — для пісень, розібраних старішою версією."""
+    from . import analysis
+
+    data, sr = audio.read_wav(song_dir / project["original"])
+    mix = analysis.to_mono(data, sr)
+    drums = _stem(song_dir, project, "drums") if any(
+        s.get("id") == "drums" and s.get("present") is not False for s in project.get("stems", [])) else None
+    info = analysis.rhythm(mix, None if drums is None else analysis.to_mono(drums, sr))
+    if not info["beats"]:
+        return
+    analysis.store_rhythm(project, info)
+    _forget_bar(project)  # номер першої долі рахувався від старих долей
+    tonal = [analysis.to_mono(x, sr) for x in (_stem(song_dir, project, s["id"]) for s in project.get("stems", [])
+                                               if s.get("id") not in ("drums", "mix") and s.get("present") is not False) if x is not None]
+    project["key"] = analysis.estimate_key(sum(t[: min(map(len, tonal))] for t in tonal) if tonal else mix)
+    _write_click(song_dir, project, data.shape[1], sr)
+    log(f"Темп ≈ {info['bpm']} BPM, {info['meter']}/4, тональність: {project['key'].get('key')}")
+
+
+def scale_tempo(song_dir: Path, project: dict, factor: float) -> None:
+    """×2 або ÷2: програма почула темп удвічі повільнішим чи швидшим, ніж рахує музикант."""
+    from . import analysis
+
+    beats = [float(b) for b in project.get("beats") or []]
+    if len(beats) < 8:
+        return
+    meter, first = analysis.bar_of(project)
+    if factor >= 1:
+        mids = [(a + b) / 2 for a, b in zip(beats, beats[1:])]
+        beats = [x for pair in zip(beats, mids) for x in pair] + beats[-1:]
+        first = first * 2
+    else:
+        beats = beats[first % 2::2]
+        first = first // 2
+    project["beats"] = [round(b, 4) for b in beats]
+    project["bpm"] = round(float(project.get("bpm") or 0) * (2 if factor >= 1 else 0.5), 2)
+    project["meter"], project["downbeat"] = meter, first % meter
+    _forget_bar(project)
+    data, sr = audio.read_wav(song_dir / project["original"])
+    _write_click(song_dir, project, data.shape[1], sr)
+
+
+def _forget_bar(project: dict) -> None:
+    prefs = project.get("prefs")
+    if isinstance(prefs, dict):
+        prefs["meter"] = prefs["downbeat"] = None
+        prefs["bpm"] = 0
 
 
 def vocal_activity(song_dir: Path, project: dict) -> np.ndarray:
@@ -266,6 +332,12 @@ def run_sheet(job: dict) -> None:
     song_dir = Path(job["song_dir"])
     project = _project(song_dir)
     duration = float(project.get("duration") or 0)
+    if job.get("tempo_scale"):
+        emit("progress", stage="analysis", pct=10)
+        scale_tempo(song_dir, project, float(job["tempo_scale"]))
+    elif job.get("rhythm"):
+        emit("progress", stage="analysis", pct=5)
+        recompute_rhythm(song_dir, project)
     fresh = job.get("recompute") or not project.get("chords")
     if fresh:
         emit("progress", stage="chords", pct=10)
@@ -304,6 +376,7 @@ def run_sheet(job: dict) -> None:
 def rebuild_tabs(song_dir: Path, project: dict) -> None:
     """Перебудовує таби з уже готових MIDI (новий алгоритм, акорди зверху) — без повторного розбору."""
     from . import tabs
+    from .analysis import bar_of
     from .notes import read_midi
     from .pipeline import _title
 
@@ -316,7 +389,7 @@ def rebuild_tabs(song_dir: Path, project: dict) -> None:
             continue
         notes = read_midi(song_dir / entry["file"])
         text = tabs.render(notes, bpm, beats, tunings, f"{project.get('title', '')} — {_title(name)}", mono,
-                           project.get("chords"), chords.uses_flats(project.get("key")))
+                           project.get("chords"), chords.uses_flats(project.get("key")), bar_of(project))
         rel = f"tabs/{name}.txt"
         (song_dir / "tabs").mkdir(exist_ok=True)
         (song_dir / rel).write_text(text, encoding="utf-8-sig")
@@ -325,7 +398,8 @@ def rebuild_tabs(song_dir: Path, project: dict) -> None:
     if entry and (song_dir / entry["file"]).is_file():
         (song_dir / "tabs").mkdir(exist_ok=True)
         (song_dir / "tabs/drums.txt").write_text(
-            tabs.render_drums(read_midi(song_dir / entry["file"]), bpm, beats, f"{project.get('title', '')} — {_title('drums')}"),
+            tabs.render_drums(read_midi(song_dir / entry["file"]), bpm, beats, f"{project.get('title', '')} — {_title('drums')}",
+                              bar_of(project)),
             encoding="utf-8-sig")
         made.append({"stem": "drums", "file": "tabs/drums.txt"})
     if made:
@@ -366,6 +440,7 @@ def _isolate_vocals(song_dir: Path, project: dict) -> tuple[np.ndarray, int]:
         stems, _ = separate.separate(
             np.ascontiguousarray(data[:2], dtype=np.float32), "htdemucs_6s", separate.pick_device("auto"),
             on_progress=progress, on_status=lambda s: None, cpu_fallback=True, refine_bass=False,
+            overlap=0.1,  # для розпізнавання слів цього досить, а на процесорі помітно швидше
         )
         return _mono(stems["vocals"]), sr
     except Exception as exc:  # noqa: BLE001 — немає моделі / пам'яті: краще з міксу, ніж нічого

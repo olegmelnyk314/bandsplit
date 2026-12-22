@@ -21,6 +21,15 @@ MODELS = {
 }
 
 
+def light_plan(model_name: str, quality: str, device: str) -> dict:
+    """Що запускати на процесорі. «Добра» якість на відеокарті — це 2–4 проходи моделі, на ноутбуці без
+    відеокарти вони вдвічі-вчетверо довші, а різницю ледь чутно: тому один прохід із меншим перекриттям.
+    «Максимальна» — свідомий вибір користувача, її не чіпаємо."""
+    if device != "cpu" or quality == "max":
+        return {"model_name": model_name, "overlap": 0.25}
+    return {"model_name": "htdemucs" if model_name == "htdemucs_ft" else model_name, "overlap": 0.1, "refine_bass": False}
+
+
 def pick_device(requested: str) -> str:
     import torch
 
@@ -42,6 +51,7 @@ def separate(
     shifts: int = 1,
     cpu_fallback: bool = False,
     refine_bass: bool = True,
+    overlap: float = 0.25,
 ) -> tuple[dict[str, np.ndarray], str]:
     """audio: (2, n) float32 44.1 кГц. Повертає ({назва стему: (2, n)}, пристрій, на якому вийшло).
 
@@ -53,8 +63,15 @@ def separate(
     from demucs.apply import BagOfModels, apply_model
     from demucs.pretrained import get_model
 
+    if device == "cpu":
+        torch.set_flush_denormal(True)  # майже тиша не сповільнює обчислення
     on_status(tr("Завантаження моделі…"))
-    model = get_model(model_name)
+    try:
+        model = get_model(model_name)
+    except Exception:  # швидку модель ще не завантажено, а інтернету немає — працюємо тією, що є
+        if model_name != "htdemucs" or device != "cpu":
+            raise
+        model = get_model("htdemucs_ft")
     model.eval()
     bass_model = None
     if refine_bass and model_name == "htdemucs_6s":
@@ -90,12 +107,23 @@ def separate(
             m = m or model
             if m is model:
                 state["pass"] = 0
-            with torch.no_grad():
+            with torch.inference_mode():
                 return apply_model(
                     m, ((wav - mean) / std)[None], device=dev, shifts=shifts,
-                    split=True, overlap=0.25, progress=True, num_workers=0,
+                    split=True, overlap=overlap, progress=True, num_workers=0,
                 )[0]
 
+        if device == "cpu" and wav.shape[1] > 44100 * 60:  # на коротких уривках замір не окупиться
+            from .power import tune_threads
+
+            piece = torch.randn(1, 2, 44100 * 3) * 0.1
+            one = model.models[0] if isinstance(model, BagOfModels) else model
+
+            def probe() -> None:
+                with torch.inference_mode():
+                    one(piece)
+
+            tune_threads(probe)
         try:
             out = run(device)
         except (RuntimeError, MemoryError) as exc:

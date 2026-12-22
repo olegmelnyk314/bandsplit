@@ -44,8 +44,9 @@ DEFAULTS = {
     "language": "auto",  # auto | uk | ru | en
     "check_updates": True,
     "skipped_version": "",
-    "scale": "auto",
-    "theme": "studio",  # оформлення: studio (темна) | light | neon  # масштаб інтерфейсу: "auto" (за розміром вікна) або одне з SCALES
+    "scale": "auto",  # масштаб інтерфейсу: "auto" (за розміром вікна) або одне з SCALES
+    "theme": "studio",  # оформлення: studio (темна) | light | neon
+    "simple_chords": False,  # показувати лише тризвуки (Am замість Am7, Dm замість D5)
     "library_limit_gb": 5,  # 0 — без ліміту; понад ліміт найдавніше відкриті пісні йдуть у Кошик
     "tour": {"home": False, "song": False},  # чи вже показано знайомство
     # загальні налаштування метронома (розмір, перша доля й темп — окремо для кожної пісні)
@@ -115,6 +116,8 @@ class Settings:
                 for tk in ("home", "song"):
                     if isinstance(value.get(tk), bool):
                         self.data["tour"][tk] = value[tk]
+            elif key == "simple_chords":
+                self.data[key] = bool(value)
             elif key == "check_updates":
                 self.data[key] = bool(value)
             elif key == "skipped_version" and isinstance(value, str):
